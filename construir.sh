@@ -112,6 +112,7 @@ cp -r target/dist/chaleira "$PACOTE/app"
 cp hooks/chaleira.py hooks/configurar_hooks.py "$PACOTE/hooks/"
 cp -r gnome-extension/chaleira-focus@chaleira "$PACOTE/gnome-extension/"
 cp instalar.sh README.md "$PACOTE/"
+mkdir -p "$PACOTE/docs" && cp -r docs/imagens "$PACOTE/docs/"   # imagens que o README mostra
 [ -f LICENSE ] && cp LICENSE "$PACOTE/"
 
 ARQUIVO="target/chaleira-$VERSAO-linux-$(uname -m | sed 's/x86_64/x64/').tar.gz"
