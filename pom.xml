@@ -6,7 +6,7 @@
 
     <groupId>chaleira</groupId>
     <artifactId>chaleira</artifactId>
-    <version>0.2.0-SNAPSHOT</version>
+    <version>0.1.1</version>
     <name>chaleira</name>
     <description>Chaleira flutuante que mostra o estado das sessões do Claude Code e apita quando terminam</description>
 

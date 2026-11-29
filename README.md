@@ -1,5 +1,6 @@
 # Chaleira
 
+[![testes](https://github.com/xXLuizXx/chaleira/actions/workflows/testes.yml/badge.svg)](https://github.com/xXLuizXx/chaleira/actions/workflows/testes.yml)
 [![Licença: MIT](https://img.shields.io/badge/licença-MIT-blue)](LICENSE)
 [![feito por LuizFernandoDev](https://img.shields.io/badge/feito%20por-LuizFernandoDev-D97757)](https://github.com/xXLuizXx)
 
@@ -81,7 +82,7 @@ Tudo fica no seu computador. O arquivo de cada sessão guarda o estado, a pasta,
 
 - Só Claude Code e só Linux com GNOME, por enquanto.
 - O clique numa sessão leva à **janela** do projeto no IDE, não à aba exata do terminal.
-- Se uma sessão for encerrada à força (sem o `SessionEnd`), ela pode continuar aparecendo como "trabalhando".
+- Se uma sessão for encerrada à força (terminal fechado, computador desligado), o Claude Code não avisa a Chaleira. Depois de 30 min sem sinal, ela deixa de contar como "trabalhando" e aparece no painel como "Pronto".
 
 ## Desinstalar
 
@@ -98,7 +99,14 @@ Precisa de um **JDK 25 ou mais novo** (com o `jpackage`) e do **Maven**.
 ./instalar.sh    # dentro do repositório, chama o construir.sh e instala
 ```
 
-Para rodar os testes: `mvn -s .mvn/settings.xml test`. O `-s` ignora o `~/.m2/settings.xml` de quem compila.
+Para rodar os testes:
+
+```bash
+mvn -s .mvn/settings.xml test               # app (Java); o -s ignora o ~/.m2/settings.xml de quem compila
+python3 -m unittest discover -s hooks -v    # hooks (Python); não mexe no seu ~/.claude
+```
+
+Os dois rodam sozinhos no GitHub a cada push (selo "testes" no topo).
 
 Para ver os estados sem sessões reais, rode `chaleira.App` e use clique direito → Demonstração.
 

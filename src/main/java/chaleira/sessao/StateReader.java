@@ -16,14 +16,21 @@ import java.util.stream.Stream;
 /**
  * Lê os arquivos de estado que os hooks (hooks/chaleira.py) gravam e decide o que o mascote mostra.
  *
- * <p><b>Esta classe é sua.</b> A primeira versão de {@code readAll()} e {@code aggregate()}
- * foi escrita pelo Claude a seu pedido. O comportamento esperado está descrito abaixo e nos
- * testes de {@code StateReaderTest}. A próxima regra (WORKING travado) fica com você.
+ * <p><b>Esta classe é sua.</b> A primeira versão de {@code readAll()} e {@code aggregate()},
+ * e a regra do WORKING travado, foram escritas pelo Claude a seu pedido. O comportamento
+ * esperado está descrito abaixo e nos testes de {@code StateReaderTest}.
  */
 public class StateReader {
 
     /** Depois desse tempo, um DONE deixa de contar (vira IDLE). */
     public static final Duration DONE_TTL = Duration.ofMinutes(10);
+
+    /**
+     * Depois desse tempo sem atualização, um WORKING é tratado como sessão morta (vira IDLE).
+     * Uma sessão viva regrava o arquivo a cada ferramenta (PostToolUse); só uma ferramenta
+     * muito longa, como um build demorado, fica tanto tempo sem gravar.
+     */
+    public static final Duration WORKING_TTL = Duration.ofMinutes(30);
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
@@ -114,15 +121,17 @@ public class StateReader {
      * <p>Regras:
      * <ul>
      *   <li>Um DONE com {@code updatedAt} mais antigo que {@link #DONE_TTL} vira IDLE.</li>
-     *   <li>Qualquer outro caso: o estado gravado no arquivo.</li>
+     *   <li>Um WORKING com {@code updatedAt} mais antigo que {@link #WORKING_TTL} vira IDLE:
+     *       a sessão morreu sem o SessionEnd e o arquivo ficou parado.</li>
+     *   <li>Qualquer outro caso (inclusive WAITING): o estado gravado no arquivo.</li>
      * </ul>
-     *
-     * <p>A regra do WORKING travado (README, próximo passo 1) entra aqui.
      */
     public static PetState effectiveState(SessionInfo session, Instant now) {
         boolean doneExpirado = session.state() == PetState.DONE
                 && session.updatedAt().isBefore(now.minus(DONE_TTL));
-        return doneExpirado ? PetState.IDLE : session.state();
+        boolean workingTravado = session.state() == PetState.WORKING
+                && session.updatedAt().isBefore(now.minus(WORKING_TTL));
+        return doneExpirado || workingTravado ? PetState.IDLE : session.state();
     }
 
     /**

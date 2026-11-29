@@ -72,6 +72,25 @@ class StateReaderTest {
     }
 
     @Test
+    void effectiveStateWorkingRecenteContinuaWorking() {
+        assertEquals(WORKING, StateReader.effectiveState(session(WORKING, Duration.ofMinutes(29)), NOW));
+    }
+
+    @Test
+    void effectiveStateWorkingTravadoViraIdle() {
+        // Sessão que morreu sem o SessionEnd: o arquivo ficou parado como "working"
+        assertEquals(IDLE, StateReader.effectiveState(session(WORKING, Duration.ofMinutes(31)), NOW));
+    }
+
+    @Test
+    void workingTravadoNaoGanhaDeDoneRecente() {
+        var sessions = List.of(
+                session(WORKING, Duration.ofHours(3)),
+                session(DONE, Duration.ofMinutes(1)));
+        assertEquals(DONE, StateReader.aggregate(sessions, NOW));
+    }
+
+    @Test
     void effectiveStateWaitingNaoExpira() {
         assertEquals(WAITING, StateReader.effectiveState(session(WAITING, Duration.ofHours(2)), NOW));
     }

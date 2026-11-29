@@ -1,0 +1,25 @@
+# Roda os testes a cada push e pull request. O selo "testes" do README mostra o resultado.
+name: testes
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  testes:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # O mesmo Java que o construir.sh embute no app
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+
+      - name: Testes do app (Java)
+        run: mvn -B -s .mvn/settings.xml test
+
+      - name: Testes dos hooks (Python)
+        run: python3 -m unittest discover -s hooks -v
