@@ -84,6 +84,14 @@ Tudo fica no seu computador. O arquivo de cada sessão guarda o estado, a pasta,
 - O clique numa sessão leva à **janela** do projeto no IDE, não à aba exata do terminal.
 - Se uma sessão for encerrada à força (terminal fechado, computador desligado), o Claude Code não avisa a Chaleira. Depois de 30 min sem sinal, ela deixa de contar como "trabalhando" e aparece no painel como "Pronto".
 
+## O que vem por aí
+
+Ideias para as próximas versões, sem data. Quer alguma delas, ou tem outra? Comente ou dê 👍 nas [issues com o rótulo "ideia"](https://github.com/xXLuizXx/chaleira/issues?q=label%3Aideia).
+
+- **Ver o que cada sessão está fazendo** pelo painel: o comando que está rodando, o arquivo que está editando e as últimas mensagens.
+- **Responder ao agente pela chaleira:** quando ele tiver uma dúvida, você responde ali mesmo, sem abrir o IDE nem o terminal.
+- **Limpar do painel** as sessões que morreram há muito tempo.
+
 ## Desinstalar
 
 1. Encerre a Chaleira: clique direito → Encerrar.
