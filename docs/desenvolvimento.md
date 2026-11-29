@@ -167,6 +167,8 @@ O Faísca roda sem o IntelliJ e sem depender de um JDK instalado: o `jpackage` g
 
 **Fluxo de branches (decidido em 28/11):** a `main` é sempre estável (o que está lançado ou pronto para lançar). Toda mudança vai numa branch criada a partir da `main` (`feat/...`, `fix/...`, `docs/...`) e volta por Pull Request, que roda o CI. Só o dono do repositório faz o merge, depois de avaliar. Quem é de fora contribui por fork e PR. A `main` fica protegida por um ruleset no GitHub: exige PR e o CI ("testes") verde, e bloqueia force push e exclusão. O primeiro PR com esse fluxo foi `docs/fluxo-de-branches`, que registrou esta decisão.
 
+**Grande objetivo depois da 0.2.0:** facilitar a vida de quem trabalha com muitas sessões ao mesmo tempo. A Chaleira vira o lugar para **ver o que cada sessão está fazendo e responder a ela**, sem abrir o IDE nem o terminal (ver "Ideias para versões futuras"). É o diferencial do projeto. Ordem sugerida em 29/11: feed de atividade → visualizador da conversa → responder ao agente → terminal de verdade, só se fizer falta.
+
 **Ideias para a 0.2.0** (da conversa de 28/11): apagar do painel as sessões mortas há muito tempo (o arquivo nunca some); nomes de classes num idioma só (hoje há `PetWindow`/`SessionsPanel` ao lado de `Apito`/`Atualizador`; o prefixo `Pet` sobrou do nome antigo); `java.util.logging` no lugar do `System.out`; um `CHANGELOG.md`; GIF e print do painel no README.
 
 0. **CI e testes onde havia risco (28/11, para a primeira versão):**
@@ -218,7 +220,20 @@ O Faísca roda sem o IntelliJ e sem depender de um JDK instalado: o `jpackage` g
 
 ## Ideias para versões futuras
 
-- **Responder ao agente pelo mascote:** quando uma sessão estiver esperando, responder pelo painel sem abrir o IDE. Caminhos a investigar na documentação de hooks do Claude Code:
+- **Ver o que acontece em cada sessão pelo painel (29/11, ideia do usuário para quem usa muitas sessões).** Não dá para embutir o terminal real de uma sessão: ele pertence a outro programa. Caminhos, do mais simples ao mais pesado:
+  1. **Feed de atividade:** o hook `PostToolUse` recebe o nome da ferramenta e os dados dela (comando, arquivo). O `chaleira.py` gravaria as últimas ações no arquivo da sessão, e o painel mostraria, por exemplo, "rodando `mvn test`" ou "editou `StateReader.java`". Barato e já responde "o que cada uma está fazendo?".
+  2. **Visualizador da conversa:** os hooks recebem o caminho do *transcript* da sessão (a conversa inteira, em JSONL). A Chaleira leria esse arquivo e mostraria, só para leitura, as últimas mensagens e ações. Junto com "responder pelo mascote", fecha o ciclo: ver a dúvida e responder sem trocar de janela.
+  3. **Terminal de verdade:** só com as sessões rodando dentro do `tmux`. A Chaleira espelharia a tela (`tmux capture-pane`) ou mostraria um terminal interativo com o JediTerm, o componente de terminal do IntelliJ, que funciona em Swing. Obriga o usuário a mudar o jeito de abrir as sessões.
+
+  **Cuidados:** o transcript tem tudo o que foi conversado, então deve ser lido só localmente e nunca enviado a lugar nenhum. Painel com muitas sessões e atividade ao vivo precisa continuar leve (ler só o fim do transcript, não o arquivo inteiro a cada 500 ms). Conferir na documentação atual dos hooks os campos usados (dados da ferramenta no `PostToolUse`, `transcript_path`).
+
+- **Responder ao agente pelo mascote (prioridade: é o que deve tornar a Chaleira única; reforçado pelo usuário em 28/11):** quando o agente tiver uma dúvida, o usuário conversa com a chaleira e ela repassa a resposta para a sessão, sem precisar abrir o IDE nem o terminal. Os outros pets públicos só mostram estado; nenhum conhecido deixa responder. Cuidados levantados em 28/11:
+  - **Segurança:** se a resposta chega ao hook por um socket local, qualquer programa do computador poderia mandar "permitir" ou um texto qualquer para o agente. Precisa de um segredo compartilhado (um token num arquivo só do usuário, `chmod 600`) ou de um socket Unix com permissão restrita, em vez de uma porta TCP aberta.
+  - **Clique por engano:** a chaleira fica sempre por cima. Aprovar uma permissão não pode ser um clique só num lugar onde o mouse passa sem querer. Mostrar o que está sendo aprovado (comando, arquivo) antes de confirmar.
+  - **O terminal continua valendo:** se o usuário responder pelo terminal, a pergunta some da chaleira. Se ninguém responder pela chaleira, o fluxo normal do Claude Code segue.
+  - **Conferir a documentação atual dos hooks** antes de começar: os caminhos abaixo foram levantados de memória e podem ter mudado.
+
+  Caminhos a investigar na documentação de hooks do Claude Code:
   - **Pedido de permissão (sim/não):** um hook de permissão pode segurar a resposta enquanto espera o mascote, por um socket local como o do `SingleInstance`, e devolver permitir ou negar. Se ninguém responder, cai no prompt normal do terminal.
   - **Texto livre depois que a sessão termina:** o hook `Stop` pode devolver `decision: block` com um texto, e o Claude continua usando esse texto como instrução. O hook precisaria esperar a resposta do painel, com um tempo limite.
   - **Plano C:** rodar as sessões dentro do `tmux` e o mascote digitar a resposta com `tmux send-keys`.
