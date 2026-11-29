@@ -165,6 +165,8 @@ O Faísca roda sem o IntelliJ e sem depender de um JDK instalado: o `jpackage` g
 
 - [x] **Release v0.1.1 publicada (28/11), a primeira versão oficial ("Latest"):** inclui a regra da sessão travada, o CI e os testes novos. Tag `v0.1.1`, anexo `chaleira-0.1.1-linux-x64.tar.gz`, descrição com instalação, requisitos e o que ela faz. Depois dela, o `pom.xml` voltou para `0.2.0-SNAPSHOT`. **CI verde no GitHub** (primeira execução, Java e Python). A Release v0.1.0 (pré-lançamento antigo) foi apagada, e a página mostra só a 0.1.1. **Repositório público desde 28/11:** a Chaleira está lançada.
 
+**Fluxo de branches (decidido em 28/11):** a `main` é sempre estável (o que está lançado ou pronto para lançar). Toda mudança vai numa branch criada a partir da `main` (`feat/...`, `fix/...`, `docs/...`) e volta por Pull Request, que roda o CI. Só o dono do repositório faz o merge, depois de avaliar. Quem é de fora contribui por fork e PR. A `main` fica protegida por um ruleset no GitHub: exige PR e o CI ("testes") verde, e bloqueia force push e exclusão. O primeiro PR com esse fluxo foi `docs/fluxo-de-branches`, que registrou esta decisão.
+
 **Ideias para a 0.2.0** (da conversa de 28/11): apagar do painel as sessões mortas há muito tempo (o arquivo nunca some); nomes de classes num idioma só (hoje há `PetWindow`/`SessionsPanel` ao lado de `Apito`/`Atualizador`; o prefixo `Pet` sobrou do nome antigo); `java.util.logging` no lugar do `System.out`; um `CHANGELOG.md`; GIF e print do painel no README.
 
 0. **CI e testes onde havia risco (28/11, para a primeira versão):**
