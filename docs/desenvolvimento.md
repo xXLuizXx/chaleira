@@ -1,0 +1,214 @@
+# Diário de desenvolvimento da Chaleira
+
+Este é o diário do projeto: decisões, testes feitos, pendências e o que deu errado no caminho. Para usar a Chaleira, veja o [README](../README.md).
+
+O projeto começou como **clawd-pet**, com o mascote **Faísca**, e foi renomeado para **Chaleira** em 28/11 (ver "Nome novo" abaixo). Algumas seções ainda usam os nomes antigos (`clawd.py`, `clawd-state`, `clawd-pet`): elas registram como era na época.
+
+O **Faísca** é um mascote flutuante. Ele fica sempre por cima dos outros apps, você arrasta para onde quiser, e ele mostra o estado das sessões do **Claude Code**: trabalhando, terminou ou esperando você. O objetivo é saber que um agente terminou sem precisar ficar olhando o terminal.
+
+Projeto pessoal em Java 17+ com Maven, desenvolvido no IntelliJ.
+
+## Como funciona
+
+```
+sessão do Claude Code
+   │  (hooks configurados em ~/.claude/settings.json)
+   ▼
+~/.claude/clawd.py hook <working|done|waiting|end>
+   │  grava 1 arquivo JSON por sessão
+   ▼
+~/.claude/clawd-state/<session_id>
+   │  lido a cada 500 ms
+   ▼
+clawd-pet (este projeto) → StateReader → Faísca muda de estado
+```
+
+### Hooks (já configurados, fora deste repositório)
+
+| Evento do Claude Code | Comando | Estado gravado |
+|---|---|---|
+| `UserPromptSubmit`, `PostToolUse` | `clawd.py hook working` | `working` |
+| `Stop` | `clawd.py hook done` | `done` |
+| `Notification` | `clawd.py hook waiting` | `waiting` |
+| `SessionEnd` | `clawd.py hook end` | apaga o arquivo |
+
+O `~/.claude/clawd.py` também alimenta a status line do terminal, com um rostinho ASCII. As notificações do sistema (`notify-send`) e o som (`pw-play`) foram removidos em 28/11, porque agora o Faísca faz esse papel.
+
+### Formato do arquivo de estado
+
+O nome do arquivo é o `session_id`. O conteúdo é JSON:
+
+```json
+{"state": "working", "first": "primeiro pedido da sessão", "last": "último pedido", "cwd": "/home/x/meu-projeto", "ide": "intellij"}
+```
+
+Qualquer campo pode faltar, inclusive em arquivos antigos. O `ide` vem do ambiente onde o Claude roda: `TERMINAL_EMULATOR=JetBrains-JediTerm` vira `intellij`; `TERM_PROGRAM=vscode` (terminal integrado) ou `CLAUDE_CODE_ENTRYPOINT=claude-vscode` (extensão do VS Code, painel de chat) vira `vscode`. Sem nenhuma dessas variáveis (ex.: plugin ou chat do IntelliJ), o hook sobe a árvore de processos em `/proc` e procura o executável do IntelliJ ou do VS Code. Num terminal comum, o campo não é gravado.
+
+## Estrutura
+
+Pacotes em `src/main/java/chaleira/`, um por assunto. Os testes ficam no mesmo pacote da classe testada.
+
+| Pacote | Classe | Papel | Autor |
+|---|---|---|---|
+| `chaleira` | `App` | `main`: instância única, monta as peças e liga o `Atualizador` e o `IdeWatcher`. Só isso | Claude |
+| `chaleira` | `Atualizador` | A cada 500 ms chama o `StateReader` e distribui: estado do mascote, painel, balão e apito | Claude |
+| `sessao` | `PetState` | Enum `IDLE < DONE < WORKING < WAITING`, com prioridade e rótulo | Claude |
+| `sessao` | `SessionInfo` | Record com uma sessão lida do disco | Claude |
+| `sessao` | **`StateReader`** | **`readAll()` lê os arquivos; `effectiveState()` aplica as expirações a uma sessão; `aggregate()` escolhe o estado mostrado** | **usuário (até agora escrito pelo Claude, a pedido)** |
+| `sessao` (teste) | `StateReaderTest` | Especificação do `StateReader` (TDD) | Claude |
+| `mascote` | `Chaleira` | Desenho e animação da chaleira, num espaço de 120×120 escalado para o tamanho da janela. Também desenha o ícone do app | Claude |
+| `mascote` | `PetWindow` | Janela Swing transparente (sem transparência por pixel, a chaleira ganha um disco de fundo), sem borda, `alwaysOnTop` e arrastável. Lembra tamanho e posição em `java.util.prefs` (nó fixo `chaleira`). Monta o menu do clique direito | Claude |
+| `mascote` | `PetMenu` | Menu do clique direito no visual do painel (escuro, arredondado). É um `JPopupMenu` com itens próprios: interruptores (Sempre por cima, Som ao terminar), chips no lugar dos submenus (Tamanho, Demonstração), Esconder e Encerrar | Claude |
+| `mascote` | `Icone` | `main` usado pelo `construir.sh` para gravar o PNG do ícone | Claude |
+| `painel` | `SessionsPanel` | Painel que abre ao clicar no mascote: uma linha por sessão (projeto, estado, há quanto tempo, último pedido) | Claude |
+| `aviso` | `Apito` | Som de chaleira apitando, sintetizado na hora (`javax.sound.sampled`, sem arquivo de áudio). Liga/desliga pelo menu, lembrado em `java.util.prefs` (chave `sound`) | Claude |
+| `aviso` | `DetectorDeTermino` | Diz quando apitar: compara o estado de cada sessão com a leitura anterior e avisa se alguma passou para DONE | Claude |
+| `aviso` | `Resumo` | Texto do balão ao passar o mouse (só a contagem) | Claude |
+| `ide` | `IdeLauncher` | Clique numa linha do painel: pede à extensão do GNOME (via `gdbus`) para focar a janela do IDE pelo título. Se a janela não está aberta, chama o launcher (`/snap/bin/intellij-idea-ultimate` ou `/snap/bin/code`) com a pasta do projeto e tenta de novo | Claude |
+| `ide` | `IdeWatcher` | A cada 2 s, numa thread própria, percebe um IntelliJ ou VS Code recém-aberto e mostra a Chaleira | Claude |
+| `ide` (teste) | `IdeLauncherTest` | Padrões de título do IntelliJ e do VS Code, escape para o `gdbus`, raiz do projeto | Claude |
+| `sistema` | `SingleInstance` | Garante uma Chaleira só (porta local 47219) | Claude |
+| — | `gnome-extension/chaleira-focus@chaleira/` | Extensão mínima do GNOME (GJS, GNOME 45+). Exporta no D-Bus `org.chaleira.Focus.ActivateByTitle(regex)`, que foca e restaura a janela cujo título casa | Claude |
+
+### O Faísca
+
+Uma chaleira terracota com rostinho. A metáfora é a de uma chaleira de verdade: ela solta vapor enquanto o Claude trabalha e apita quando termina, que é o "pode vir". É um personagem original: não usa o logo nem o mascote oficial da Anthropic.
+
+| Estado | Visual |
+|---|---|
+| IDLE (Pronto) | Fria, sem vapor, pisca a cada 4 s |
+| WORKING | Vapor saindo do bico, tampa batendo, olhar para baixo |
+| DONE | Apita (tracinhos laranja no bico) por 4 s e depois solta um vapor calmo; olhar de "missão cumprida", sorriso de lado, selo verde ✓ |
+| WAITING | Balança apoiada na base, fiozinho de vapor, olhos arregalados, balão com "?" |
+
+Com várias sessões abertas, a chaleira mostra o estado mais urgente: **WAITING > WORKING > DONE > IDLE**. **Clicar nela abre um painel** com todas as sessões, a mais urgente primeiro. Cada linha tem o primeiro pedido em negrito como título, porque ele diferencia sessões na mesma pasta; embaixo, o projeto (a pasta do `cwd`), o estado e há quanto tempo mudou; e, se for diferente do primeiro, o último pedido em cinza. **Clicar numa linha leva até a janela do IDE** onde a sessão roda (aparece "IntelliJ ›" ou "VS Code ›"). Leva à janela do projeto, não à aba do terminal. Para o IntelliJ, o caminho sobe as pastas do `cwd` até achar um `.idea`, para não abrir uma subpasta como projeto novo. Quem foca a janela é a extensão do GNOME do clawd-pet: no Wayland, o GNOME não deixa um programa de fora focar a janela de outro. Sem a extensão, ou sem achar a janela, o painel reabre com um aviso. O painel fecha com outro clique ou ao perder o foco. Passar o mouse mostra só a contagem.
+
+## Como rodar
+
+- **App:** rodar `chaleira.App` no IntelliJ. Para ver cada estado sem sessões reais: clique direito → Demonstração.
+- **Testes:** rodar o `StateReaderTest` e o `IdeLauncherTest` no IntelliJ, ou `mvn -s .mvn/settings.xml test` pelo terminal. Sem o `-s`, o `mvn` usa o `~/.m2/settings.xml` de quem compila, e um mirror corporativo ali pode dar 401.
+- **Simular uma sessão** sem o Claude Code:
+  ```bash
+  echo '{"session_id":"teste","cwd":"/tmp/meu-projeto","prompt":"testando"}' | python3 hooks/chaleira.py hook working
+  echo '{"session_id":"teste","cwd":"/tmp/meu-projeto"}' | python3 hooks/chaleira.py hook done
+  echo '{"session_id":"teste"}' | python3 hooks/chaleira.py hook end
+  ```
+
+## Instalação independente (28/11)
+
+O Faísca roda sem o IntelliJ e sem depender de um JDK instalado: o `jpackage` gera um app com o Java embutido.
+
+- **Instalar ou atualizar depois de mudar o código:** `./instalar.sh`. O script:
+  1. roda `mvn -s .mvn/settings.xml clean package`. O `.mvn/settings.xml` vazio evita o mirror corporativo do `~/.m2/settings.xml` (401). O `maven-shade-plugin` gera o `target/clawd-pet.jar` com o Jackson dentro.
+  2. roda `jpackage --type app-image` com o JDK 25 do IntelliJ, que só é usado no build.
+  3. encerra o Faísca em execução e copia o app para `~/.local/share/clawd-pet/app/`.
+  4. reescreve `~/.config/autostart/clawd-pet.desktop` (com `--background`) e `~/.local/share/applications/clawd-pet.desktop`.
+  5. **pergunta** se pode instalar a extensão do GNOME em `~/.local/share/gnome-shell/extensions/`, e só pergunta se ela for nova ou tiver mudado. Depois ativa a extensão. Se o GNOME ainda não a conhece, deixa marcada em `enabled-extensions` para ativar no próximo login. **No Wayland, uma extensão nova ou atualizada só vale depois de sair e entrar na sessão.**
+- **No login** o Faísca sobe escondido (`--background`). **Aparece quando o IntelliJ ou o VS Code abre** (`IdeWatcher`, a cada 2 s). Fechar o IDE não esconde.
+- **Menu:** "Esconder até abrir um IDE" esconde; "Encerrar" fecha o programa.
+- **Uma instância só** (`SingleInstance`, porta local 47219). O autostart desiste se já houver um Faísca rodando. Abrir pelo menu do GNOME ou pelo IntelliJ fecha o antigo e assume. Para fechar pelo terminal: `echo quit > /dev/tcp/127.0.0.1/47219` (bash).
+- **Abrir manualmente:** Super → "clawd-pet".
+- **Desligar o autostart:** apagar o `.desktop`, ou desativar em GNOME Tweaks → Aplicativos de inicialização.
+- **Restos da versão antiga:** o `~/.local/share/clawd-pet/clawd-pet.jar` e o artifact do IntelliJ (`out/`, `src/main/resources/META-INF/MANIFEST.MF`) não são mais usados.
+
+## Ambiente
+
+- Ubuntu 24.04, **GNOME 46 com Wayland**, dois monitores.
+- JDK 25 no IntelliJ. A janela do pet roda pelo **XWayland** (`sun.awt.X11.XToolkit`).
+- O **IntelliJ roda nativo no Wayland**: a janela dele não aparece para ferramentas do X. O **VS Code** roda pelo XWayland.
+- Já validado: transparência, `alwaysOnTop` (fica por cima de tudo) e arrastar entre monitores.
+
+## Status e próximos passos
+
+**Rumo à v0.1 no GitHub (decidido em 28/11).** Repositório próprio, privado no começo. Fica público, para qualquer um baixar e colaborar, quando a v0.1 estiver pronta. Escopo da v0.1: só **Claude Code + Ubuntu/GNOME**. Os vários estados ao mesmo tempo no ícone e o suporte a outras IAs ficam para depois, como issues.
+- [x] **Repositório git próprio** em `clawd-pet/` (branch `main`). Antes, o git era a pasta `~/Documentos` inteira. O `CLAUDE.md` fica fora (`.gitignore`). **Nenhum commit ainda:** o primeiro só depois de limpar o README e decidir o nome, porque o histórico é permanente.
+- [x] **README limpo para o primeiro commit (28/11):** o diário saiu do `README.md` e veio para este `docs/desenvolvimento.md`. O `README.md` agora é a página pública: o que é, como funciona, requisitos, instalação, uso, limitações e como compilar. Referências pessoais (nome de empresa, outros projetos) foram trocadas por exemplos genéricos (`meu-projeto`) no diário, nos testes e nos comentários. Os testes passaram depois das trocas. O print entrou depois (ver "README público").
+- [ ] **Instalável por outra pessoa:**
+  - **Situação em 28/11:** o `./instalar.sh` rodou até o fim nesta máquina. Instalou o app, o hook, o autostart, os hooks no `settings.json` (5 hooks + statusLine, com backup) e a extensão, que ficou marcada em `enabled-extensions`.
+  - **Falta:** sair e entrar na sessão, reabrir as sessões do Claude Code e conferir sessões, apito e "ir para a sessão".
+  - **Fundo preto na versão instalada (28/11, resolvido):** reinstalado pelo terminal, a chaleira ficou transparente. A causa era mesmo o runtime Java 21 embutido. Confirmado no journal: `transparência: sim (Java 25.0.2+10-69, Oracle Corporation)`. Não foi testado se a rede de segurança detectaria o caso do Java 21 (ver "Limite" abaixo). Histórico: depois do reboot, a chaleira instalada aparece num círculo preto, mesmo aberta pelo menu (não é corrida no login). O runtime embutido é **Java 21.0.13.1** (`lib/runtime/release`, igual em `target/dist`), enquanto o IntelliJ roda com o `openjdk-25` e fica transparente. No shell, `JAVA_HOME` e `jpackage` apontam para o 25, e o `~/.jdks` não tem nenhum 21. Confirmado: o `/usr/bin/jpackage` é o do apt (`/usr/lib/jvm/java-21-openjdk-amd64`). O build rodou num ambiente sem o `JAVA_HOME` (duplo clique?), e o `construir.sh` caiu nesse `jpackage` do PATH. Mudanças feitas:
+    - O `construir.sh` não pega mais o primeiro `jpackage` do PATH. Ele usa o `JAVA_HOME` se for Java 25 ou mais novo; senão, o JDK mais novo que achar no PATH, em `~/.jdks` ou em `/usr/lib/jvm`. Abaixo do mínimo, para com uma explicação. O mínimo é `JDK_MINIMO=25`, e dá para mudar pela variável para testar. Ele também mostra a versão do Java que vai embutir.
+    - **Rede de segurança no app:** o `PetWindow` pergunta ao Java se há transparência por pixel. Se não houver, a `Chaleira` desenha um disco marrom-escuro com um aro atrás da chaleira, em vez do círculo preto. O log mostra `transparência: sim/não (Java …)`. Para ver esse modo no IntelliJ: `-Dchaleira.solid=true` nas VM options. **Limite:** no caso de hoje o Java não lançou exceção no `setBackground`, ou seja, achava que havia transparência. Então a checagem talvez não pegue esse caso, e é o log que vai dizer.
+
+    **Feito em 28/11:** reinstalado de um terminal, transparente, e o log mostra o Java 25.
+  - **Sessões da extensão do VS Code sem "ir para" (28/11):** o hook só reconhecia o terminal integrado (`TERM_PROGRAM`). Agora o `detect_ide()` também reconhece `CLAUDE_CODE_ENTRYPOINT=claude-vscode`. **Validado em 28/11:** a sessão nova da extensão do VS Code funcionou.
+  - **Sessões do IntelliJ fora do terminal (28/11, não testado):** para o plugin ou o chat do IntelliJ não há variável conhecida. Por isso, sem as variáveis, o `detect_ide()` sobe a árvore de processos e procura o executável do IDE. Falta reinstalar e conferir se uma sessão aberta pelo plugin ou pelo chat do IntelliJ ganha `"ide": "intellij"`.
+  - **Menu do clique direito redesenhado (28/11, não testado):** novo `PetMenu`. O primeiro teste saiu grande demais e sem os interruptores nem o Encerrar. A causa: dentro de uma subclasse de `JComponent`, a constante `WIDTH` era o `ImageObserver.WIDTH` (vale 1), então as linhas ficavam com 1 px de largura. Agora a constante se chama `MENU_WIDTH`, o menu ficou mais compacto (200 px) e os chips da Demonstração quebram linha pelo tamanho do texto. **Validado em 28/11:** ficou bom.
+  - **Ícone da Chaleira (28/11, não testado):** o menu de apps mostrava o Duke, o ícone padrão que o `jpackage` usa sem `--icon`, e a dock mostrava "chaleira-App" com um ícone genérico. Agora `Chaleira.icon(size)` desenha a chaleira (Pronto, olhos abertos, centralizada) e:
+    - o `construir.sh` grava o PNG com `chaleira.Icone` e passa para o `jpackage --icon`, que o põe em `app/lib/chaleira.png`, para onde os `.desktop` já apontavam;
+    - a janela usa o mesmo desenho em `setIconImages`;
+    - os `.desktop` ganharam `StartupWMClass=chaleira-App`, o WM_CLASS que o Java tira da classe principal.
+
+    **Resultado em 28/11:** a dock mostrou a chaleira, mas o menu de apps continuou com o Duke, embora o `app/lib/chaleira.png` instalado já fosse a chaleira. O GNOME Shell guarda em cache o ícone de um `Icon=` com caminho absoluto. Por isso o `instalar.sh` agora copia o ícone para `~/.local/share/icons/hicolor/256x256/apps/chaleira.png` e os `.desktop` usam `Icon=chaleira`. Falta reinstalar e conferir. Se o Duke continuar, sair e entrar na sessão.
+  - **Ajuste feito:** com duplo clique ("Executar como programa") o terminal fechava ao terminar. Agora o script espera um Enter quando não é rodado de um shell aberto.
+  - **`hooks/chaleira.py`:** o hook agora vive no repositório. É o antigo `clawd.py`, mas grava em `~/.claude/chaleira-state/`.
+  - **`hooks/configurar_hooks.py`:** põe os hooks da Chaleira no `~/.claude/settings.json` sem mexer no resto. Ele também:
+    - remove os hooks do `clawd.py`;
+    - migra a `statusLine`, se ela usava o `clawd.py`;
+    - faz backup em `settings.json.chaleira-bak`;
+    - sem `--aplicar`, só mostra o que mudaria.
+  - **`construir.sh` (quem desenvolve):** acha sozinho um JDK com `jpackage` (no `JAVA_HOME`, no PATH ou em `~/.jdks`), compila, testa e gera `target/pacote/chaleira/` e `target/chaleira-<versão>-linux-x64.tar.gz`, que é o que vai para a página de Releases. O `.mvn/settings.xml` vazio continua, agora explicado como "ignorar o settings.xml global de quem compila".
+  - **`instalar.sh` (quem usa):** roda de dentro do pacote, ou do repositório, onde chama o `construir.sh` antes. Pergunta antes de mexer no `settings.json` e antes de instalar a extensão. Instala em `~/.local/share/chaleira/{app,hooks}`.
+  - **Depois de instalar nesta máquina:** reabrir as sessões do Claude Code (as abertas continuam chamando o `clawd.py` antigo). O `~/.claude/clawd.py` e o `~/.claude/clawd-state/` podem ser apagados depois.
+- [x] **Nome novo: Chaleira (28/11).** "Clawd" é o nome do mascote oficial da Anthropic. O que mudou:
+  - pacote `clawd` → `chaleira`, classe `Faisca` → `Chaleira`, `-Dclawd.fps` → `-Dchaleira.fps`;
+  - jar, app, atalhos `.desktop` e `~/.local/share/chaleira/`;
+  - extensão `chaleira-focus@chaleira`, no D-Bus em `/org/chaleira/Focus`.
+
+  O `instalar.sh` remove a instalação antiga "clawd-pet". **Ainda com o nome antigo:** o hook (`~/.claude/clawd.py`, `~/.claude/clawd-state/`), que muda junto com o item abaixo, e a pasta local `~/Documentos/clawd-pet`, que só se renomeia com o IntelliJ e o Claude Code fechados. No GitHub, o repositório se chama `chaleira`. As seções abaixo deste checklist ainda usam os nomes antigos e vão para `docs/desenvolvimento.md`.
+- [ ] **README público:** escrito em 28/11, com o print da chaleira no estado Pronto (`docs/imagens/chaleira.png`, 110×85). Seria bom ter um GIF dela trabalhando e apitando e um print do painel, feito com sessões de teste para não mostrar pedidos reais.
+- [ ] **Validar o "ir para a sessão"** (extensão do GNOME), ou marcar como experimental.
+- [x] **Licença MIT (28/11):** `LICENSE` com `Copyright (c) 2026 LuizFernandoDev`. O README ganhou os selos de licença e "feito por LuizFernandoDev" (link para github.com/xXLuizXx). O `construir.sh` já copia o `LICENSE` para o pacote.
+- [x] Apagado o `src/main/resources/META-INF/MANIFEST.MF`, que sobrou do artifact antigo do IntelliJ.
+- [x] **Código separado em pacotes (28/11):** antes, tudo ficava em `chaleira`. Agora há `sessao`, `mascote`, `painel`, `aviso`, `ide` e `sistema` (ver "Estrutura"). O `App` ficou só com o `main`. A leitura periódica foi para o `Atualizador`, a regra "alguma sessão terminou?" para o `DetectorDeTermino` e o texto do balão para o `Resumo`. O `PetWindow` recebe o `Apito` pronto, em vez de criar o seu. O `IdeWatcher` agenda a si mesmo. O `construir.sh` agora chama `chaleira.mascote.Icone`. **Cuidado:** as preferências usavam `userNodeForPackage`, e o nó acompanha o pacote. Mudar de pacote apagaria o tamanho, a posição e o som salvos, então agora o nó é fixo: `Preferences.userRoot().node("chaleira")`, o mesmo de antes. O `StateReader` só mudou a linha do `package`. **Validado em 28/11:** compila, os testes passam no IntelliJ, o app abriu com o tamanho salvo (as preferências continuam valendo) e apita. Reinstalado com o `./instalar.sh` sem erros, inclusive a geração do ícone pelo `chaleira.mascote.Icone`.
+
+1. **[usuário] Regra da sessão travada:** se a sessão morrer sem o `SessionEnd`, o arquivo fica eternamente como `working`. O `effectiveState()` deve transformar um `WORKING` sem atualização há uns 30 min em IDLE, do mesmo jeito que o `DONE` expira em 10 min (`DONE_TTL`). Assim a regra vale para o agregado e para o painel. Falta escrever o teste.
+2. **Pendência estacionada: os estados animados piscam.** O IDLE já ficou estável depois de desenhar via `BufferedImage` e só redesenhar quando muda. Ainda não foram testadas as VM options `-Dsun.java2d.xrender=false`, `-Dsun.java2d.opengl=true`, `-Dsun.java2d.pmoffscreen=false` e `-Dclawd.fps=12`. No IntelliJ: Alt+M → Add VM options. Plano B: poses fixas trocadas a cada 0,5 s.
+3. **Marcar como visto:** o clique agora abre o painel, então limpar o DONE passa a ser uma ação dentro dele. Ideia: ir para a sessão pela linha também conta como visto.
+4. **Terminar de validar a chaleira e o painel.** Já validado em 28/11: compila, o `StateReaderTest` passa 11/11, o DONE aparece com o ✓ e o vapor, e o painel abre acima da chaleira com as sessões reais. Falta:
+   - os estados WORKING e WAITING (Demonstração);
+   - o vapor visível em fundo claro;
+   - o painel fechando ao clicar fora (no XWayland o foco pode não avisar);
+   - **ir para a sessão (28/11, extensão ainda não compilada nem testada):**
+     - Só o launcher não bastou: o IntelliJ roda nativo no Wayland e o GNOME não deixa focar.
+     - O `xdotool` não enxerga janelas nativas do Wayland, e o usuário não quer exigir instalações à parte.
+     - Por isso agora há a extensão. Para testar:
+       1. rodar o `IdeLauncherTest`;
+       2. rodar o `./instalar.sh` (aceitar a extensão), sair e entrar na sessão;
+       3. confirmar que `gnome-extensions list --enabled` mostra `clawd-pet-focus@clawd-pet`;
+       4. com o IntelliJ minimizado, clicar numa linha do painel.
+     - O `xdotool` instalado durante o diagnóstico não é mais necessário.
+
+   - **apito ao terminar:** validado em 28/11 que compila e sai som pelo PipeWire (Demonstração → DONE). O plano B com o `pw-play` não foi necessário. Falta conferir se uma sessão real terminando apita, inclusive com outra ainda trabalhando. Se o tom incomodar no fone, baixar o `VOLUME` (hoje 0.22).
+
+   O layout com o primeiro pedido em negrito foi validado em 28/11.
+
+   Depois, rodar o `./instalar.sh`.
+5. **Validar o autostart escondido no próximo login.** O resto foi validado em 28/11, pelo journal: abrir pelo menu, "Esconder até abrir um IDE" e reaparecer ao reabrir o VS Code (snap). Os logs do Faísca ficam em `journalctl --user | grep clawd-pet.desktop`.
+
+## Concluído
+
+- **`StateReader` (28/11):** a primeira versão do `readAll()` e do `aggregate()` foi escrita pelo Claude a pedido do usuário. O `StateReaderTest` passa inteiro (8/8) e o app real reage à sessão simulada (working → done → end).
+
+## Decisões já tomadas
+
+- **Java, e não uma extensão do GNOME:** o usuário prefere Java, e o teste mostrou que via XWayland o `alwaysOnTop` funciona. Plano B, se precisar: extensão do GNOME em GJS.
+- **Tamanho padrão de 56 px:** 120 px ocupava espaço demais.
+- **DONE sem bochechas coradas nem olhos ^ ^:** o usuário achou feminino.
+- **Chaleira em vez de rosto com raios (28/11):** o círculo com 8 raios lembrava o desenho do vírus da covid. Uma bolinha com antena foi testada e rejeitada por ser genérica: já existem vários pets públicos para o Claude Code (claude-pet, claude-buddy, Hopet, claudlet…) com um bichinho e 3 ou 4 estados. A chaleira diferencia pela metáfora (apita quando termina).
+- **Extensão própria do GNOME para focar janelas (28/11):** no Wayland, só código dentro do GNOME pode focar a janela de outro app (o IntelliJ roda nativo no Wayland). Foram descartados:
+  - o `xdotool` e um script Python com a `libX11`, que só alcançam janelas do XWayland;
+  - a extensão de terceiros "Activate Window By Title", que é mais uma instalação manual e uma dependência externa;
+  - voltar o IntelliJ para o XWayland.
+
+  Critério do usuário: quem instala o pet não deve precisar instalar outras coisas à mão. Por isso o instalador traz a extensão e pede aprovação.
+- **Uma chaleira só + painel no clique (28/11):** uma chaleira por sessão, lado a lado, poluiria a tela. O mascote mostra o estado mais urgente e o detalhe por sessão fica no painel.
+
+## Ideias para versões futuras
+
+- **Responder ao agente pelo mascote:** quando uma sessão estiver esperando, responder pelo painel sem abrir o IDE. Caminhos a investigar na documentação de hooks do Claude Code:
+  - **Pedido de permissão (sim/não):** um hook de permissão pode segurar a resposta enquanto espera o mascote, por um socket local como o do `SingleInstance`, e devolver permitir ou negar. Se ninguém responder, cai no prompt normal do terminal.
+  - **Texto livre depois que a sessão termina:** o hook `Stop` pode devolver `decision: block` com um texto, e o Claude continua usando esse texto como instrução. O hook precisaria esperar a resposta do painel, com um tempo limite.
+  - **Plano C:** rodar as sessões dentro do `tmux` e o mascote digitar a resposta com `tmux send-keys`.
+- **Pacote `.deb` para distribuir:** `jpackage --type deb` com as dependências declaradas (`python3`, `libglib2.0-bin` por causa do `gdbus`), que o `apt` mostra e pede aprovação. A extensão iria para todos os usuários em `/usr/share/gnome-shell/extensions/`. O hook `clawd.py` e a configuração dos hooks em `~/.claude/settings.json` também precisariam de um passo de instalação.
+- **Referência para ideias de painel:** a extensão do GNOME do ai-usagebar, já instalada em `~/.local/share/gnome-shell/extensions/ai-usagebar@akitaonrails.github.io/`.

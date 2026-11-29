@@ -1,0 +1,7 @@
+{
+  "uuid": "chaleira-focus@chaleira",
+  "name": "Chaleira: ir para a sessão",
+  "description": "Deixa a Chaleira trazer para a frente a janela do IDE de uma sessão do Claude Code, inclusive apps nativos do Wayland.",
+  "shell-version": ["45", "46", "47", "48", "49", "50"],
+  "version": 1
+}

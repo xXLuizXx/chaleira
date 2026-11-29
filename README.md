@@ -1,0 +1,109 @@
+# Chaleira
+
+[![Licença: MIT](https://img.shields.io/badge/licença-MIT-blue)](LICENSE)
+[![feito por LuizFernandoDev](https://img.shields.io/badge/feito%20por-LuizFernandoDev-D97757)](https://github.com/xXLuizXx)
+
+Uma chaleira flutuante na tela que mostra o que suas sessões do **Claude Code** estão fazendo. Ela solta vapor enquanto o agente trabalha, **apita quando ele termina** e balança quando ele está esperando você. Assim você sabe que pode voltar sem ficar olhando o terminal.
+
+Ela fica sempre por cima das outras janelas, e você arrasta com o mouse para qualquer lugar da tela, inclusive para outro monitor.
+
+Para Linux com GNOME. Projeto independente, sem ligação com a Anthropic.
+
+<p align="center"><img src="docs/imagens/chaleira.png" alt="A Chaleira no estado Pronto" width="110"></p>
+
+<!-- TODO: GIF da chaleira trabalhando e apitando, e um print do painel com sessões de teste -->
+
+## O que ela mostra
+
+| Estado | Chaleira |
+|---|---|
+| Pronto | Fria, sem vapor, piscando de vez em quando |
+| Trabalhando | Vapor saindo do bico e tampa batendo |
+| Terminou | Apita (com som) e mostra um selo verde ✓ |
+| Esperando você | Balança, com um balão de "?" |
+
+Com várias sessões abertas, ela mostra a mais urgente: **esperando > trabalhando > terminou > pronto**.
+
+- **Clique** na chaleira: abre um painel com todas as sessões (o primeiro pedido, a pasta, o estado e há quanto tempo mudou).
+- **Clique numa sessão do painel**: traz para a frente a janela do IntelliJ ou do VS Code onde ela roda.
+- **Arraste** com o mouse para qualquer lugar da tela, ou para outro monitor, se você usa mais de um. Ela lembra onde ficou e volta para lá na próxima vez. Se esse monitor for desconectado, ela reaparece na tela principal.
+- **Clique direito**: menu com "Sempre por cima", "Som ao terminar", tamanho, uma demonstração dos estados, esconder e encerrar.
+
+## Requisitos
+
+- Linux com **GNOME**. Testado no Ubuntu 24.04 (GNOME 46, Wayland).
+- **Claude Code**.
+- **python3**, usado pelo hook que avisa a Chaleira.
+- Para o clique que leva até a sessão: **GNOME 45 ou mais novo** e o IntelliJ ou o VS Code.
+
+Não precisa de Java instalado: o app já vem com o Java embutido.
+
+## Instalação
+
+1. Baixe o `chaleira-<versão>-linux-x64.tar.gz` na página de **Releases**.
+2. Extraia e rode o instalador, de um terminal:
+   ```bash
+   tar -xzf chaleira-*-linux-x64.tar.gz
+   cd chaleira
+   ./instalar.sh
+   ```
+3. Reabra as sessões do Claude Code que já estavam abertas. Só as sessões novas avisam a Chaleira.
+
+O instalador **pergunta antes** de mexer no `~/.claude/settings.json` e antes de instalar a extensão do GNOME. Ele instala:
+
+| Onde | O quê |
+|---|---|
+| `~/.local/share/chaleira/` | O app e o hook |
+| `~/.claude/settings.json` | Os hooks do Claude Code. Os seus outros ajustes ficam como estão, e um backup vai para `settings.json.chaleira-bak` |
+| `~/.config/autostart/chaleira.desktop` | Abre escondida no login e aparece quando um IDE abre |
+| `~/.local/share/applications/chaleira.desktop` | A entrada "Chaleira" no menu de apps |
+| `~/.local/share/gnome-shell/extensions/chaleira-focus@chaleira/` | Uma extensão pequena que traz a janela do IDE para a frente |
+
+No Wayland, a extensão só passa a valer depois de **sair e entrar de novo na sessão**. Sem ela, o resto funciona normalmente.
+
+## Como funciona
+
+```
+sessão do Claude Code
+   │  hooks: UserPromptSubmit, PostToolUse, Stop, Notification, SessionEnd
+   ▼
+hooks/chaleira.py  ──grava──▶  ~/.claude/chaleira-state/<session_id>   (um JSON por sessão)
+                                         │  lido a cada 500 ms
+                                         ▼
+                                     Chaleira
+```
+
+Tudo fica no seu computador. O arquivo de cada sessão guarda o estado, a pasta, o IDE e o primeiro e o último pedido, para mostrar no painel. Ele é apagado quando a sessão termina.
+
+**Por que uma extensão do GNOME?** No Wayland, um programa não pode trazer para a frente a janela de outro. Só código dentro do próprio GNOME pode. A extensão faz só isso.
+
+## Limitações
+
+- Só Claude Code e só Linux com GNOME, por enquanto.
+- O clique numa sessão leva à **janela** do projeto no IDE, não à aba exata do terminal.
+- Se uma sessão for encerrada à força (sem o `SessionEnd`), ela pode continuar aparecendo como "trabalhando".
+
+## Desinstalar
+
+1. Encerre a Chaleira: clique direito → Encerrar.
+2. Apague `~/.local/share/chaleira/`, `~/.config/autostart/chaleira.desktop`, `~/.local/share/applications/chaleira.desktop` e, se instalou, `~/.local/share/gnome-shell/extensions/chaleira-focus@chaleira/`.
+3. No `~/.claude/settings.json`, remova os hooks que chamam o `chaleira.py`, ou restaure o `settings.json.chaleira-bak`.
+
+## Compilar a partir do código
+
+Precisa de um **JDK 25 ou mais novo** (com o `jpackage`) e do **Maven**.
+
+```bash
+./construir.sh   # compila, testa e gera target/pacote/chaleira/ e o .tar.gz
+./instalar.sh    # dentro do repositório, chama o construir.sh e instala
+```
+
+Para rodar os testes: `mvn -s .mvn/settings.xml test`. O `-s` ignora o `~/.m2/settings.xml` de quem compila.
+
+Para ver os estados sem sessões reais, rode `chaleira.App` e use clique direito → Demonstração.
+
+As decisões, os testes feitos e as pendências ficam em [`docs/desenvolvimento.md`](docs/desenvolvimento.md).
+
+## Licença
+
+[MIT](LICENSE) © 2026 [LuízFernandoDev](https://github.com/xXLuizXx). Você pode usar, modificar e redistribuir à vontade, desde que mantenha o aviso de copyright.

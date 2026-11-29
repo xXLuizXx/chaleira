@@ -1,0 +1,12 @@
+# Build
+target/
+out/
+
+# IDEs
+.idea/
+*.iml
+.vscode/
+
+# Instruções pessoais para o Claude Code (não vão para o repositório)
+CLAUDE.md
+.claude/
