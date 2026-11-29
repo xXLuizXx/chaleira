@@ -40,7 +40,7 @@ Não precisa de Java instalado: o app já vem com o Java embutido.
 
 ## Instalação
 
-1. Baixe o `chaleira-<versão>-linux-x64.tar.gz` na página de **Releases**.
+1. Na página de **Releases**, em **Assets**, baixe o `chaleira-<versão>-linux-x64.tar.gz`. Não baixe o "Source code": ele é o código-fonte e precisa de JDK e Maven para compilar.
 2. Extraia e rode o instalador, de um terminal:
    ```bash
    tar -xzf chaleira-*-linux-x64.tar.gz
