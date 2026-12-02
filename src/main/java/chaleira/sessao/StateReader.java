@@ -17,7 +17,7 @@ import java.util.stream.Stream;
  * Lê os arquivos de estado que os hooks (hooks/chaleira.py) gravam e decide o que o mascote mostra.
  *
  * <p><b>Esta classe é sua.</b> A primeira versão de {@code readAll()} e {@code aggregate()},
- * e a regra do WORKING travado, foram escritas pelo Claude a seu pedido. O comportamento
+ * a regra do WORKING travado e a limpeza das sessões mortas foram escritas pelo Claude a seu pedido. O comportamento
  * esperado está descrito abaixo e nos testes de {@code StateReaderTest}.
  */
 public class StateReader {
@@ -32,9 +32,16 @@ public class StateReader {
      */
     public static final Duration WORKING_TTL = Duration.ofMinutes(30);
 
+    /**
+     * Arquivo sem "pid" (gravado por um hook antigo, ou sem achar o processo do Claude) e sem
+     * atualização há mais que isso: a sessão é tratada como morta e o arquivo é apagado.
+     */
+    public static final Duration ORPHAN_TTL = Duration.ofHours(12);
+
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
     private final Path dir;
+    private final Path proc;
 
     public StateReader() {
         this(Path.of(System.getProperty("user.home"), ".claude", "chaleira-state"));
@@ -42,7 +49,13 @@ public class StateReader {
 
     /** Construtor para testes: aponte para um diretório temporário. */
     public StateReader(Path dir) {
+        this(dir, Path.of("/proc"));
+    }
+
+    /** Construtor para testes: {@code proc} faz o papel do /proc (um /proc falso). */
+    public StateReader(Path dir, Path proc) {
         this.dir = dir;
+        this.proc = proc;
     }
 
     /**
@@ -50,7 +63,8 @@ public class StateReader {
      *
      * <p>Formato de cada arquivo (JSON, nome do arquivo = session_id):
      * <pre>{"state": "working", "first": "primeiro pedido", "last": "último pedido", "cwd": "/home/x/meu-projeto/src",
-     *  "project_dir": "/home/x/meu-projeto", "ide": "vscode", "chat": true}</pre>
+     *  "project_dir": "/home/x/meu-projeto", "ide": "vscode", "chat": true,
+     *  "pid": 1234, "pid_start": 987654, "parent_pid": 1200}</pre>
      *
      * <p>Regras:
      * <ul>
@@ -60,6 +74,9 @@ public class StateReader {
      *       "chat" ausente vira false).</li>
      *   <li>{@code project} = só o nome da última pasta do "cwd".</li>
      *   <li>{@code updatedAt} = data de modificação do arquivo.</li>
+     *   <li>Sessão morta (ver {@link #isDead}) → o arquivo é apagado e a sessão não entra na lista.
+     *       Acontece quando o Claude Code morre sem o SessionEnd: IDE fechado, computador desligado,
+     *       kill -9.</li>
      * </ul>
      *
      * <p>Dicas: {@code Files.list}, {@code Files.getLastModifiedTime},
@@ -79,7 +96,13 @@ public class StateReader {
             for (Path file : files.toList()) {
                 try {
                     // Passo 3: ler o JSON; se for inválido cai no catch e pula
+                    Instant updatedAt = Files.getLastModifiedTime(file).toInstant();
                     JsonNode json = MAPPER.readTree(file.toFile());
+
+                    if (isDead(json, updatedAt, Instant.now())) {
+                        deleteIfUnchanged(file, updatedAt);
+                        continue;
+                    }
 
                     // Passo 4: campos que podem faltar → null
                     String state = json.path("state").asText(null);
@@ -97,7 +120,7 @@ public class StateReader {
                             projectName(cwd),
                             first,
                             last,
-                            Files.getLastModifiedTime(file).toInstant(),
+                            updatedAt,
                             cwd,
                             ide,
                             rootPath,
@@ -110,6 +133,57 @@ public class StateReader {
             return List.of();
         }
         return sessions;
+    }
+
+    /**
+     * A sessão morreu?
+     * <ul>
+     *   <li>Com "pid": morreu se o processo não existe mais, é um zumbi, ou o número foi
+     *       reaproveitado por outro processo ("pid_start" diferente do starttime atual).</li>
+     *   <li>Sem "pid": morreu se o arquivo está parado há mais de {@link #ORPHAN_TTL}.</li>
+     * </ul>
+     */
+    boolean isDead(JsonNode json, Instant updatedAt, Instant now) {
+        if (!json.path("pid").canConvertToLong()) {
+            return updatedAt.isBefore(now.minus(ORPHAN_TTL));
+        }
+        long pid = json.path("pid").asLong();
+        JsonNode start = json.path("pid_start");
+        return !isAlive(pid, start.canConvertToLong() ? start.asLong() : null);
+    }
+
+    /**
+     * O processo existe e é o mesmo que o hook gravou? Lê /proc/&lt;pid&gt;/stat: depois do último
+     * ")" (o nome do processo pode ter espaços e parênteses) vêm o estado (campo 3 do arquivo) e,
+     * 19 campos adiante, o starttime (campo 22), em tiques desde o boot.
+     */
+    private boolean isAlive(long pid, Long expectedStart) {
+        try {
+            String stat = Files.readString(proc.resolve(Long.toString(pid)).resolve("stat"));
+            String[] fields = stat.substring(stat.lastIndexOf(')') + 1).trim().split("\\s+");
+            if (fields[0].equals("Z")) {
+                return false; // zumbi: já terminou, só falta o pai recolher
+            }
+            return expectedStart == null || Long.parseLong(fields[19]) == expectedStart;
+        } catch (IOException e) {
+            return false; // /proc/<pid> não existe: o processo terminou
+        } catch (RuntimeException e) {
+            return true; // stat num formato inesperado: na dúvida, não apaga a sessão
+        }
+    }
+
+    /**
+     * Apaga o arquivo, a não ser que o hook o tenha regravado depois da leitura (um
+     * "claude --resume" continua a mesma sessão num processo novo e grava o pid novo).
+     */
+    private static void deleteIfUnchanged(Path file, Instant readAt) {
+        try {
+            if (Files.getLastModifiedTime(file).toInstant().equals(readAt)) {
+                Files.deleteIfExists(file);
+            }
+        } catch (IOException e) {
+            // já sumiu, ou sem permissão: tenta de novo na próxima leitura
+        }
     }
 
     /** "/home/x/meu-projeto" → "meu-projeto". Devolve null se o cwd faltar (ou for "/"). */

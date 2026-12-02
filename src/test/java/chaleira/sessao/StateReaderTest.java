@@ -6,6 +6,7 @@ import org.junit.jupiter.api.io.TempDir;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
@@ -154,5 +155,79 @@ class StateReaderTest {
         assertNull(s.ide());
         assertNull(s.rootPath());
         assertFalse(s.chatActive());
+    }
+
+    // ---------- sessões mortas ----------
+
+    /** Cria /proc/<pid>/stat num /proc falso, no formato do Linux (starttime é o 22º campo). */
+    static void processo(Path proc, long pid, String estado, long start) throws IOException {
+        Path d = Files.createDirectories(proc.resolve(Long.toString(pid)));
+        Files.writeString(d.resolve("stat"),
+                pid + " (claude) " + estado + " 1 " + "0 ".repeat(17) + start + " 0 0\n");
+    }
+
+    @Test
+    void sessaoComProcessoVivoAparece(@TempDir Path tmp) throws IOException {
+        Path dir = Files.createDirectory(tmp.resolve("estado"));
+        Path proc = Files.createDirectory(tmp.resolve("proc"));
+        processo(proc, 4321, "S", 98765);
+        Files.writeString(dir.resolve("viva"), "{\"state\": \"waiting\", \"pid\": 4321, \"pid_start\": 98765}");
+
+        assertEquals(1, new StateReader(dir, proc).readAll().size());
+        assertTrue(Files.exists(dir.resolve("viva")));
+    }
+
+    @Test
+    void sessaoComProcessoMortoSomeEOArquivoEApagado(@TempDir Path tmp) throws IOException {
+        // IDE fechado: o Claude morreu sem o SessionEnd, e o arquivo ficou como "waiting"
+        Path dir = Files.createDirectory(tmp.resolve("estado"));
+        Path proc = Files.createDirectory(tmp.resolve("proc"));
+        Files.writeString(dir.resolve("morta"), "{\"state\": \"waiting\", \"pid\": 4321, \"pid_start\": 98765}");
+
+        assertTrue(new StateReader(dir, proc).readAll().isEmpty());
+        assertFalse(Files.exists(dir.resolve("morta")));
+    }
+
+    @Test
+    void pidReaproveitadoPorOutroProcessoContaComoMorta(@TempDir Path tmp) throws IOException {
+        Path dir = Files.createDirectory(tmp.resolve("estado"));
+        Path proc = Files.createDirectory(tmp.resolve("proc"));
+        processo(proc, 4321, "S", 11111); // mesmo número, outro processo
+        Files.writeString(dir.resolve("morta"), "{\"state\": \"done\", \"pid\": 4321, \"pid_start\": 98765}");
+
+        assertTrue(new StateReader(dir, proc).readAll().isEmpty());
+    }
+
+    @Test
+    void processoZumbiContaComoMorta(@TempDir Path tmp) throws IOException {
+        Path dir = Files.createDirectory(tmp.resolve("estado"));
+        Path proc = Files.createDirectory(tmp.resolve("proc"));
+        processo(proc, 4321, "Z", 98765);
+        Files.writeString(dir.resolve("morta"), "{\"state\": \"done\", \"pid\": 4321, \"pid_start\": 98765}");
+
+        assertTrue(new StateReader(dir, proc).readAll().isEmpty());
+    }
+
+    @Test
+    void arquivoAntigoSemPidSomeDepoisDoPrazo(@TempDir Path tmp) throws IOException {
+        Path dir = Files.createDirectory(tmp.resolve("estado"));
+        Path proc = Files.createDirectory(tmp.resolve("proc"));
+        Path antigo = dir.resolve("antigo");
+        Files.writeString(antigo, "{\"state\": \"waiting\"}");
+        Files.setLastModifiedTime(antigo, FileTime.from(Instant.now().minus(Duration.ofHours(13))));
+
+        assertTrue(new StateReader(dir, proc).readAll().isEmpty());
+        assertFalse(Files.exists(antigo));
+    }
+
+    @Test
+    void arquivoSemPidDentroDoPrazoContinua(@TempDir Path tmp) throws IOException {
+        Path dir = Files.createDirectory(tmp.resolve("estado"));
+        Path proc = Files.createDirectory(tmp.resolve("proc"));
+        Path recente = dir.resolve("recente");
+        Files.writeString(recente, "{\"state\": \"waiting\"}");
+        Files.setLastModifiedTime(recente, FileTime.from(Instant.now().minus(Duration.ofHours(11))));
+
+        assertEquals(1, new StateReader(dir, proc).readAll().size());
     }
 }

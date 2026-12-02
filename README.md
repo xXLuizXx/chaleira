@@ -74,7 +74,7 @@ hooks/chaleira.py  ──grava──▶  ~/.claude/chaleira-state/<session_id>  
                                      Chaleira
 ```
 
-Tudo fica no seu computador. O arquivo de cada sessão guarda o estado, a pasta, o IDE e o primeiro e o último pedido, para mostrar no painel. Ele é apagado quando a sessão termina.
+Tudo fica no seu computador. O arquivo de cada sessão guarda o estado, a pasta, o IDE e o primeiro e o último pedido, para mostrar no painel. Ele também guarda o número do processo do Claude Code, para a Chaleira saber se a sessão ainda existe. O arquivo é apagado quando a sessão termina.
 
 **Por que uma extensão do GNOME?** No Wayland, um programa não pode trazer para a frente a janela de outro. Só código dentro do próprio GNOME pode. A extensão faz só isso.
 
@@ -82,7 +82,7 @@ Tudo fica no seu computador. O arquivo de cada sessão guarda o estado, a pasta,
 
 - Só Claude Code e só Linux com GNOME, por enquanto.
 - Para sessões no terminal (do IntelliJ ou do VS Code) e no IntelliJ em geral, o clique leva à **janela** do projeto, não à aba exata do terminal. Só as sessões do chat da extensão do VS Code vão direto para a aba.
-- Se uma sessão for encerrada à força (terminal fechado, computador desligado), o Claude Code não avisa a Chaleira. Depois de 30 min sem sinal, ela deixa de contar como "trabalhando" e aparece no painel como "Pronto".
+- Se uma sessão for encerrada à força (IDE ou terminal fechado, computador desligado), o Claude Code não avisa a Chaleira. Ela percebe sozinha que o processo da sessão sumiu e a tira do painel em até meio segundo. Sessões abertas antes de instalar esta versão só saem depois de 12 h sem sinal, ou na primeira ação delas depois da instalação.
 
 ## O que vem por aí
 
@@ -90,7 +90,6 @@ Ideias para as próximas versões, sem data. Quer alguma delas, ou tem outra? Co
 
 - **Ver o que cada sessão está fazendo** pelo painel: o comando que está rodando, o arquivo que está editando e as últimas mensagens.
 - **Responder ao agente pela chaleira:** quando ele tiver uma dúvida, você responde ali mesmo, sem abrir o IDE nem o terminal.
-- **Limpar do painel** as sessões que morreram há muito tempo.
 
 ## Desinstalar
 

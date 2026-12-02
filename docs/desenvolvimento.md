@@ -39,8 +39,10 @@ O `~/.claude/clawd.py` também alimenta a status line do terminal, com um rostin
 O nome do arquivo é o `session_id`. O conteúdo é JSON:
 
 ```json
-{"state": "working", "first": "primeiro pedido da sessão", "last": "último pedido", "cwd": "/home/x/meu-projeto/src", "project_dir": "/home/x/meu-projeto", "ide": "vscode", "chat": true}
+{"state": "working", "first": "primeiro pedido da sessão", "last": "último pedido", "cwd": "/home/x/meu-projeto/src", "project_dir": "/home/x/meu-projeto", "ide": "vscode", "chat": true, "pid": 1234, "pid_start": 987654, "parent_pid": 1200}
 ```
+
+O `pid` (desde 02/12) é o processo do Claude Code que chamou o hook, achado subindo a árvore de processos. O `pid_start` é o `starttime` dele em `/proc/<pid>/stat` e protege contra um número de processo reaproveitado. O `parent_pid` é o shell da aba do terminal, guardado para um dia focar a aba certa. Os três são regravados a cada evento, porque um `claude --resume` continua a mesma sessão em outro processo.
 
 Qualquer campo pode faltar, inclusive em arquivos antigos. O `cwd` segue os `cd` do Claude. O `project_dir` (desde 01/12) vem da variável `CLAUDE_PROJECT_DIR`, é a pasta onde a sessão começou e não muda. O `chat: true` (desde 01/12) só aparece nas sessões do painel de chat da extensão do VS Code (`CLAUDE_CODE_ENTRYPOINT=claude-vscode`). O `ide` vem do ambiente onde o Claude roda: `TERMINAL_EMULATOR=JetBrains-JediTerm` vira `intellij`; `TERM_PROGRAM=vscode` (terminal integrado) ou `CLAUDE_CODE_ENTRYPOINT=claude-vscode` (extensão do VS Code, painel de chat) vira `vscode`. Sem nenhuma dessas variáveis (ex.: plugin ou chat do IntelliJ), o hook sobe a árvore de processos em `/proc` e procura o executável do IntelliJ ou do VS Code. Num terminal comum, o campo não é gravado.
 
@@ -54,7 +56,7 @@ Pacotes em `src/main/java/chaleira/`, um por assunto. Os testes ficam no mesmo p
 | `chaleira` | `Atualizador` | A cada 500 ms chama o `StateReader` e distribui: estado do mascote, painel, balão e apito | Claude |
 | `sessao` | `PetState` | Enum `IDLE < DONE < WORKING < WAITING`, com prioridade e rótulo | Claude |
 | `sessao` | `SessionInfo` | Record com uma sessão lida do disco | Claude |
-| `sessao` | **`StateReader`** | **`readAll()` lê os arquivos; `effectiveState()` aplica as expirações a uma sessão; `aggregate()` escolhe o estado mostrado** | **usuário (a primeira versão foi escrita pelo Claude, a pedido; a leitura de `project_dir` e `chat` foi escrita pelo usuário em 01/12)** |
+| `sessao` | **`StateReader`** | **`readAll()` lê os arquivos e apaga os das sessões mortas; `effectiveState()` aplica as expirações a uma sessão; `aggregate()` escolhe o estado mostrado** | **usuário (a primeira versão foi escrita pelo Claude, a pedido; a leitura de `project_dir` e `chat` foi escrita pelo usuário em 01/12; a limpeza das sessões mortas foi escrita pelo Claude, a pedido, em 02/12)** |
 | `sessao` (teste) | `StateReaderTest` | Especificação do `StateReader` (TDD) | Claude |
 | `mascote` | `Chaleira` | Desenho e animação da chaleira, num espaço de 120×120 escalado para o tamanho da janela. Também desenha o ícone do app | Claude |
 | `mascote` | `PetWindow` | Janela Swing transparente (sem transparência por pixel, a chaleira ganha um disco de fundo), sem borda, `alwaysOnTop` e arrastável. Lembra tamanho e posição em `java.util.prefs` (nó fixo `chaleira`). Monta o menu do clique direito | Claude |
@@ -175,9 +177,16 @@ O Faísca roda sem o IntelliJ e sem depender de um JDK instalado: o `jpackage` g
 
 **Fluxo de branches (decidido em 28/11):** a `main` é sempre estável (o que está lançado ou pronto para lançar). Toda mudança vai numa branch criada a partir da `main` (`feat/...`, `fix/...`, `docs/...`) e volta por Pull Request, que roda o CI. Só o dono do repositório faz o merge, depois de avaliar. Quem é de fora contribui por fork e PR. A `main` fica protegida por um ruleset no GitHub: exige PR e o CI ("testes") verde, e bloqueia force push e exclusão. O primeiro PR com esse fluxo foi `docs/fluxo-de-branches`, que registrou esta decisão.
 
+- [x] **Sessões fechadas à mão continuavam no painel (02/12, corrigido; validado em parte):** ao fechar o IntelliJ (ou uma aba do VS Code), o Claude Code morre sem rodar o `SessionEnd`, e o arquivo da sessão nunca era apagado. Em 01/12, uma sessão do IntelliJ fechada na véspera continuava como "Esperando você" 17 h depois, porque o `WAITING` não expira. Confirmado que o processo dela não existia mais. Correção:
+  - o `chaleira.py` grava `pid`, `pid_start` e `parent_pid` (ver "Formato do arquivo de estado"). Reconhece o binário `claude` (instalação nativa e extensão do VS Code) e o `node` rodando o pacote npm;
+  - o `readAll()` apaga o arquivo e não devolve a sessão quando o processo não existe mais em `/proc`, virou zumbi ou tem outro `starttime`. O arquivo sem `pid` (hook antigo) é apagado depois de `ORPHAN_TTL` (12 h) sem atualização. Antes de apagar, confere se o hook não regravou o arquivo no meio da leitura (caso do `--resume`). O `/proc` é injetável (`new StateReader(dir, proc)`) para os testes;
+  - testes novos: `ProcessoTest` e dois do `HookTest` em `test_hooks.py`, e seis em `StateReaderTest` (vivo, morto, número reaproveitado, zumbi, sem `pid` antes e depois do prazo).
+
+  **Validado em 02/12:** depois de reinstalar, a sessão morta de 01/12 (sem `pid`, parada há mais de 12 h) sumiu do painel. **Falta:** abrir uma sessão nova no IntelliJ, conferir que o arquivo ganhou `pid`, fechar o IntelliJ e ver a sessão sumir do painel. **Limite:** o `WORKING_TTL` e o `DONE_TTL` continuam valendo para o estado; a limpeza só decide se a linha existe.
+
 **Grande objetivo depois da 0.2.0:** facilitar a vida de quem trabalha com muitas sessões ao mesmo tempo. A Chaleira vira o lugar para **ver o que cada sessão está fazendo e responder a ela**, sem abrir o IDE nem o terminal (ver "Ideias para versões futuras"). É o diferencial do projeto. Ordem sugerida em 29/11: feed de atividade → visualizador da conversa → responder ao agente → terminal de verdade, só se fizer falta.
 
-**Ideias para a 0.2.0** (da conversa de 28/11): apagar do painel as sessões mortas há muito tempo (o arquivo nunca some); nomes de classes num idioma só (hoje há `PetWindow`/`SessionsPanel` ao lado de `Apito`/`Atualizador`; o prefixo `Pet` sobrou do nome antigo); `java.util.logging` no lugar do `System.out`; um `CHANGELOG.md`; GIF e print do painel no README.
+**Ideias para a 0.2.0** (da conversa de 28/11): nomes de classes num idioma só (hoje há `PetWindow`/`SessionsPanel` ao lado de `Apito`/`Atualizador`; o prefixo `Pet` sobrou do nome antigo); `java.util.logging` no lugar do `System.out`; um `CHANGELOG.md`; GIF e print do painel no README.
 
 0. **CI e testes onde havia risco (28/11, para a primeira versão):**
    - **CI:** `.github/workflows/testes.yml` roda `mvn test` (Java 25 Temurin) e os testes Python a cada push e pull request. Selo "testes" no README. No repositório privado, usa os minutos grátis do GitHub Actions. Público, é grátis.
