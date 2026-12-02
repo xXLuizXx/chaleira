@@ -7,7 +7,8 @@ Uso:
 
 Os hooks são configurados pelo instalar.sh em ~/.claude/settings.json.
 Cada sessão vira um arquivo JSON em ~/.claude/chaleira-state/<session_id>:
-  {"state": "working", "first": "...", "last": "...", "cwd": "/home/x/projeto", "ide": "intellij"}
+  {"state": "working", "first": "...", "last": "...", "cwd": "/home/x/projeto/src",
+   "project_dir": "/home/x/projeto", "ide": "vscode", "chat": true}
 """
 import json
 import os
@@ -95,10 +96,14 @@ def detect_ide():
     """
     if os.environ.get("TERMINAL_EMULATOR", "").startswith("JetBrains"):
         return "intellij"
-    if (os.environ.get("TERM_PROGRAM") == "vscode"
-            or os.environ.get("CLAUDE_CODE_ENTRYPOINT", "").startswith("claude-vscode")):
+    if os.environ.get("TERM_PROGRAM") == "vscode" or is_vscode_chat():
         return "vscode"
     return ide_from_process_tree()
+
+
+def is_vscode_chat():
+    """Sessão do painel de chat da extensão do VS Code (não do terminal integrado)."""
+    return os.environ.get("CLAUDE_CODE_ENTRYPOINT", "").startswith("claude-vscode")
 
 
 def ide_from_process_tree():
@@ -142,9 +147,15 @@ def hook(state, data):
     st["state"] = state
     if data.get("cwd"):
         st["cwd"] = data["cwd"]  # o app usa para mostrar o projeto
+    # O cwd segue os "cd" do Claude; a raiz do projeto, não. O app usa a raiz para achar a janela
+    project_dir = os.environ.get("CLAUDE_PROJECT_DIR")
+    if project_dir:
+        st["project_dir"] = project_dir
     ide = detect_ide()
     if ide:
         st["ide"] = ide
+    if is_vscode_chat():
+        st["chat"] = True  # painel de chat da extensão: dá para ir direto à aba pelo session_id
     prompt = data.get("prompt")
     if state == "working" and prompt and is_real_prompt(prompt):
         prompt = clean_prompt(prompt)

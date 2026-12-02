@@ -13,6 +13,10 @@ import java.time.Instant;
  * @param updatedAt   data de modificação do arquivo
  * @param cwd         campo "cwd" completo; pode ser null
  * @param ide         campo "ide": "intellij", "vscode" ou null (terminal comum ou arquivo antigo)
+ * @param rootPath    campo "project_dir": raiz do projeto, a pasta onde a sessão começou (não muda
+ *                    quando o Claude dá "cd"); pode ser null (arquivo antigo)
+ * @param chatActive  campo "chat": true se a sessão roda no painel de chat da extensão do VS Code,
+ *                    false no terminal ou quando o campo falta
  */
 public record SessionInfo(
         String sessionId,
@@ -22,5 +26,7 @@ public record SessionInfo(
         String lastPrompt,
         Instant updatedAt,
         String cwd,
-        String ide) {
+        String ide,
+        String rootPath,
+        boolean chatActive) {
 }

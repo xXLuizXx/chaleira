@@ -39,10 +39,10 @@ O `~/.claude/clawd.py` também alimenta a status line do terminal, com um rostin
 O nome do arquivo é o `session_id`. O conteúdo é JSON:
 
 ```json
-{"state": "working", "first": "primeiro pedido da sessão", "last": "último pedido", "cwd": "/home/x/meu-projeto", "ide": "intellij"}
+{"state": "working", "first": "primeiro pedido da sessão", "last": "último pedido", "cwd": "/home/x/meu-projeto/src", "project_dir": "/home/x/meu-projeto", "ide": "vscode", "chat": true}
 ```
 
-Qualquer campo pode faltar, inclusive em arquivos antigos. O `ide` vem do ambiente onde o Claude roda: `TERMINAL_EMULATOR=JetBrains-JediTerm` vira `intellij`; `TERM_PROGRAM=vscode` (terminal integrado) ou `CLAUDE_CODE_ENTRYPOINT=claude-vscode` (extensão do VS Code, painel de chat) vira `vscode`. Sem nenhuma dessas variáveis (ex.: plugin ou chat do IntelliJ), o hook sobe a árvore de processos em `/proc` e procura o executável do IntelliJ ou do VS Code. Num terminal comum, o campo não é gravado.
+Qualquer campo pode faltar, inclusive em arquivos antigos. O `cwd` segue os `cd` do Claude. O `project_dir` (desde 01/12) vem da variável `CLAUDE_PROJECT_DIR`, é a pasta onde a sessão começou e não muda. O `chat: true` (desde 01/12) só aparece nas sessões do painel de chat da extensão do VS Code (`CLAUDE_CODE_ENTRYPOINT=claude-vscode`). O `ide` vem do ambiente onde o Claude roda: `TERMINAL_EMULATOR=JetBrains-JediTerm` vira `intellij`; `TERM_PROGRAM=vscode` (terminal integrado) ou `CLAUDE_CODE_ENTRYPOINT=claude-vscode` (extensão do VS Code, painel de chat) vira `vscode`. Sem nenhuma dessas variáveis (ex.: plugin ou chat do IntelliJ), o hook sobe a árvore de processos em `/proc` e procura o executável do IntelliJ ou do VS Code. Num terminal comum, o campo não é gravado.
 
 ## Estrutura
 
@@ -54,7 +54,7 @@ Pacotes em `src/main/java/chaleira/`, um por assunto. Os testes ficam no mesmo p
 | `chaleira` | `Atualizador` | A cada 500 ms chama o `StateReader` e distribui: estado do mascote, painel, balão e apito | Claude |
 | `sessao` | `PetState` | Enum `IDLE < DONE < WORKING < WAITING`, com prioridade e rótulo | Claude |
 | `sessao` | `SessionInfo` | Record com uma sessão lida do disco | Claude |
-| `sessao` | **`StateReader`** | **`readAll()` lê os arquivos; `effectiveState()` aplica as expirações a uma sessão; `aggregate()` escolhe o estado mostrado** | **usuário (até agora escrito pelo Claude, a pedido)** |
+| `sessao` | **`StateReader`** | **`readAll()` lê os arquivos; `effectiveState()` aplica as expirações a uma sessão; `aggregate()` escolhe o estado mostrado** | **usuário (a primeira versão foi escrita pelo Claude, a pedido; a leitura de `project_dir` e `chat` foi escrita pelo usuário em 01/12)** |
 | `sessao` (teste) | `StateReaderTest` | Especificação do `StateReader` (TDD) | Claude |
 | `mascote` | `Chaleira` | Desenho e animação da chaleira, num espaço de 120×120 escalado para o tamanho da janela. Também desenha o ícone do app | Claude |
 | `mascote` | `PetWindow` | Janela Swing transparente (sem transparência por pixel, a chaleira ganha um disco de fundo), sem borda, `alwaysOnTop` e arrastável. Lembra tamanho e posição em `java.util.prefs` (nó fixo `chaleira`). Monta o menu do clique direito | Claude |
@@ -64,7 +64,7 @@ Pacotes em `src/main/java/chaleira/`, um por assunto. Os testes ficam no mesmo p
 | `aviso` | `Apito` | Som de chaleira apitando, sintetizado na hora (`javax.sound.sampled`, sem arquivo de áudio). Liga/desliga pelo menu, lembrado em `java.util.prefs` (chave `sound`) | Claude |
 | `aviso` | `DetectorDeTermino` | Diz quando apitar: compara o estado de cada sessão com a leitura anterior e avisa se alguma passou para DONE | Claude |
 | `aviso` | `Resumo` | Texto do balão ao passar o mouse (só a contagem) | Claude |
-| `ide` | `IdeLauncher` | Clique numa linha do painel: pede à extensão do GNOME (via `gdbus`) para focar a janela do IDE pelo título. Se a janela não está aberta, chama o launcher (`/snap/bin/intellij-idea-ultimate` ou `/snap/bin/code`) com a pasta do projeto e tenta de novo | Claude |
+| `ide` | `IdeLauncher` | Clique numa linha do painel: pede à extensão do GNOME (via `gdbus`) para focar a janela do IDE pelo título (da raiz do projeto, `project_dir`). Sessão do chat do VS Code: depois foca a aba pelo link `vscode://anthropic.claude-code/open?session=<id>`. Se a janela não está aberta, chama o launcher (`/snap/bin/intellij-idea-ultimate` ou `/snap/bin/code`) com a pasta do projeto e tenta de novo | Claude |
 | `ide` | `IdeWatcher` | A cada 2 s, numa thread própria, percebe um IntelliJ ou VS Code recém-aberto e mostra a Chaleira | Claude |
 | `ide` (teste) | `IdeLauncherTest` | Padrões de título do IntelliJ e do VS Code, escape para o `gdbus`, raiz do projeto | Claude |
 | `sistema` | `SingleInstance` | Garante uma Chaleira só (porta local 47219) | Claude |
@@ -164,6 +164,14 @@ O Faísca roda sem o IntelliJ e sem depender de um JDK instalado: o `jpackage` g
 - [x] **Código separado em pacotes (28/11):** antes, tudo ficava em `chaleira`. Agora há `sessao`, `mascote`, `painel`, `aviso`, `ide` e `sistema` (ver "Estrutura"). O `App` ficou só com o `main`. A leitura periódica foi para o `Atualizador`, a regra "alguma sessão terminou?" para o `DetectorDeTermino` e o texto do balão para o `Resumo`. O `PetWindow` recebe o `Apito` pronto, em vez de criar o seu. O `IdeWatcher` agenda a si mesmo. O `construir.sh` agora chama `chaleira.mascote.Icone`. **Cuidado:** as preferências usavam `userNodeForPackage`, e o nó acompanha o pacote. Mudar de pacote apagaria o tamanho, a posição e o som salvos, então agora o nó é fixo: `Preferences.userRoot().node("chaleira")`, o mesmo de antes. O `StateReader` só mudou a linha do `package`. **Validado em 28/11:** compila, os testes passam no IntelliJ, o app abriu com o tamanho salvo (as preferências continuam valendo) e apita. Reinstalado com o `./instalar.sh` sem erros, inclusive a geração do ícone pelo `chaleira.mascote.Icone`.
 
 - [x] **Release v0.1.1 publicada (28/11), a primeira versão oficial ("Latest"):** inclui a regra da sessão travada, o CI e os testes novos. Tag `v0.1.1`, anexo `chaleira-0.1.1-linux-x64.tar.gz`, descrição com instalação, requisitos e o que ela faz. Depois dela, o `pom.xml` voltou para `0.2.0-SNAPSHOT`. **CI verde no GitHub** (primeira execução, Java e Python). A Release v0.1.0 (pré-lançamento antigo) foi apagada, e a página mostra só a 0.1.1. **Repositório público desde 28/11:** a Chaleira está lançada.
+
+- [x] **"Ir para a sessão" no VS Code abria uma janela nova (01/12, corrigido e validado):** às vezes, clicar numa sessão do VS Code abria uma janela nova em vez de trazer a que já existia. A causa: o campo `cwd` dos hooks segue os `cd` do Claude (está na documentação dos hooks). Depois de um `cd src`, a Chaleira procurava a janela "src - Visual Studio Code", não achava e rodava `code …/src`, que abre uma janela nova. Correção:
+  - o `chaleira.py` grava `project_dir` (do `CLAUDE_PROJECT_DIR`) e o `IdeLauncher` procura a janela por ele, com o `cwd` de reserva para arquivos antigos;
+  - **de quebra, as sessões do chat da extensão do VS Code vão direto para a aba:** o hook grava `chat: true` e, com a janela já focada, o `IdeLauncher` roda `code --open-url "vscode://anthropic.claude-code/open?session=<id>"`. A extensão foca a aba se ela já está aberta. Só acontece se a janela do projeto já estava aberta, porque com uma sessão inexistente a extensão abriria uma conversa nova. Há uma espera de 300 ms entre focar a janela e mandar o link, porque o VS Code entrega o link à janela ativa;
+  - no `SessionInfo`, os campos `rootPath` e `chatActive`, lidos pelo `StateReader` (escritos pelo usuário, com revisão do Claude);
+  - testes novos em `test_hooks.py`, `StateReaderTest` e `IdeLauncherTest`.
+
+  **IntelliJ:** a documentação do Claude Code para JetBrains não tem nada parecido, e o plugin instalado (`Claude Code [Beta]` 0.1.14) só tem "Send to Claude Code", "Open in terminal" e o visualizador de diff, sem handler de URL. Lá continua indo só até a janela do projeto. Ir até a aba do terminal exigiria um plugin próprio para o IntelliJ. **Pendente:** o painel ainda mostra o nome da pasta do `cwd` (`projectName` no `StateReader`). Depois de um `cd src`, mostra "src"; poderia usar a raiz quando ela existir.
 
 **Fluxo de branches (decidido em 28/11):** a `main` é sempre estável (o que está lançado ou pronto para lançar). Toda mudança vai numa branch criada a partir da `main` (`feat/...`, `fix/...`, `docs/...`) e volta por Pull Request, que roda o CI. Só o dono do repositório faz o merge, depois de avaliar. Quem é de fora contribui por fork e PR. A `main` fica protegida por um ruleset no GitHub: exige PR e o CI ("testes") verde, e bloqueia force push e exclusão. O primeiro PR com esse fluxo foi `docs/fluxo-de-branches`, que registrou esta decisão.
 

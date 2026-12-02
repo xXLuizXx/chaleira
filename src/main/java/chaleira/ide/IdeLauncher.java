@@ -4,6 +4,7 @@ import chaleira.sessao.SessionInfo;
 
 import java.io.File;
 import java.io.IOException;
+import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -17,6 +18,8 @@ import java.util.concurrent.TimeUnit;
  * foca é a extensão do GNOME da Chaleira ({@code gnome-extension/}), chamada pelo D-Bus com
  * o {@code gdbus}. O launcher do IDE ({@code idea <pasta>}, {@code code <pasta>}) só entra
  * quando a janela do projeto não está aberta. Leva à janela do projeto, não à aba do terminal.
+ * Exceção: sessões do painel de chat da extensão do VS Code, que vão direto para a aba da
+ * sessão pelo link {@code vscode://anthropic.claude-code/open?session=<id>}.
  *
  * <p>{@link #open} espera processos externos: chame fora da thread do Swing.
  */
@@ -34,18 +37,21 @@ public final class IdeLauncher {
 
     /** Nome para mostrar no painel ("IntelliJ", "VS Code"), ou null se não dá para abrir. */
     public static String label(SessionInfo s) {
-        if (s.cwd() == null || command(s.ide()) == null) return null;
+        if (dir(s) == null || command(s.ide()) == null) return null;
         return "intellij".equals(s.ide()) ? "IntelliJ" : "VS Code";
     }
 
     public static Result open(SessionInfo s) {
         String command = command(s.ide());
-        if (command == null || s.cwd() == null) return Result.NO_IDE;
+        if (command == null || dir(s) == null) return Result.NO_IDE;
         Path target = target(s);
         String pattern = titlePattern(s.ide(), name(target));
 
         Result first = focus(pattern);
-        if (first == Result.FOCUSED) return first;
+        if (first == Result.FOCUSED) {
+            if (s.chatActive() && "vscode".equals(s.ide())) openChatTab(command, s.sessionId());
+            return first;
+        }
 
         // Janela não achada (ou sem extensão): o launcher abre o projeto, se estiver fechado
         System.out.println("Abrindo " + target + " com " + command);
@@ -72,10 +78,44 @@ public final class IdeLauncher {
         return Result.NOT_FOUND;
     }
 
-    /** Pasta que o IDE abre: no IntelliJ, a raiz do projeto; no VS Code, o próprio cwd. */
+    /**
+     * Pasta que o IDE abre: a raiz do projeto onde a sessão começou. O cwd segue os "cd" do
+     * Claude: usar ele procuraria a janela de uma subpasta, não acharia, e o launcher abriria
+     * uma janela nova. Arquivos antigos, sem a raiz, caem no cwd. No IntelliJ ainda sobe até
+     * o ".idea", para o caso da sessão ter começado numa subpasta do projeto.
+     */
     public static Path target(SessionInfo s) {
-        Path cwd = Path.of(s.cwd());
-        return "intellij".equals(s.ide()) ? projectRoot(cwd) : cwd;
+        Path dir = Path.of(dir(s));
+        return "intellij".equals(s.ide()) ? projectRoot(dir) : dir;
+    }
+
+    private static String dir(SessionInfo s) {
+        return s.rootPath() != null ? s.rootPath() : s.cwd();
+    }
+
+    /** Link da extensão do Claude Code que foca (ou abre) a aba da sessão no VS Code. */
+    static String chatUri(String sessionId) {
+        return "vscode://anthropic.claude-code/open?session="
+                + URLEncoder.encode(sessionId, StandardCharsets.UTF_8);
+    }
+
+    /**
+     * Sessão do painel de chat: com a janela do projeto já focada, pede à extensão para focar
+     * a aba da sessão. O VS Code entrega o link à janela ativa, e a extensão só acha a sessão
+     * se ela for da pasta aberta nessa janela; por isso só depois de focar a janela certa.
+     */
+    private static void openChatTab(String command, String sessionId) {
+        try {
+            Thread.sleep(300); // dá tempo do VS Code perceber qual janela está ativa
+            new ProcessBuilder(command, "--open-url", chatUri(sessionId))
+                    .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+                    .redirectError(ProcessBuilder.Redirect.DISCARD)
+                    .start();
+        } catch (IOException ex) {
+            System.err.println("Falha ao abrir a aba da sessão: " + ex);
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     public static String name(Path dir) {

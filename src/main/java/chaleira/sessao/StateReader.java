@@ -49,13 +49,15 @@ public class StateReader {
      * Lê todos os arquivos de {@code dir} e devolve uma {@link SessionInfo} por arquivo.
      *
      * <p>Formato de cada arquivo (JSON, nome do arquivo = session_id):
-     * <pre>{"state": "working", "first": "primeiro pedido", "last": "último pedido", "cwd": "/home/x/meu-projeto", "ide": "intellij"}</pre>
+     * <pre>{"state": "working", "first": "primeiro pedido", "last": "último pedido", "cwd": "/home/x/meu-projeto/src",
+     *  "project_dir": "/home/x/meu-projeto", "ide": "vscode", "chat": true}</pre>
      *
      * <p>Regras:
      * <ul>
      *   <li>Diretório inexistente → lista vazia (não é erro).</li>
      *   <li>Arquivo que não é JSON válido → ignorar esse arquivo e seguir com os outros.</li>
-     *   <li>Campos ausentes → null (state ausente vira IDLE, ver {@link PetState#fromJson}).</li>
+     *   <li>Campos ausentes → null (state ausente vira IDLE, ver {@link PetState#fromJson};
+     *       "chat" ausente vira false).</li>
      *   <li>{@code project} = só o nome da última pasta do "cwd".</li>
      *   <li>{@code updatedAt} = data de modificação do arquivo.</li>
      * </ul>
@@ -85,6 +87,8 @@ public class StateReader {
                     String last = json.path("last").asText(null);
                     String cwd = json.path("cwd").asText(null);
                     String ide = json.path("ide").asText(null);
+                    String rootPath = json.path("project_dir").asText(null);
+                    boolean chatActive = json.path("chat").asBoolean();
 
                     // Passo 5: montar a sessão
                     sessions.add(new SessionInfo(
@@ -95,7 +99,9 @@ public class StateReader {
                             last,
                             Files.getLastModifiedTime(file).toInstant(),
                             cwd,
-                            ide));
+                            ide,
+                            rootPath,
+                            chatActive));
                 } catch (IOException e) {
                     // JSON inválido, ou o arquivo sumiu entre listar e ler (SessionEnd): ignora
                 }

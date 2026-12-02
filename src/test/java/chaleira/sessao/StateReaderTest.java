@@ -22,7 +22,7 @@ class StateReaderTest {
     static final Instant NOW = Instant.parse("2026-11-28T12:00:00Z");
 
     static SessionInfo session(PetState state, Duration ago) {
-        return new SessionInfo("id-" + state, state, "meu-projeto", null, null, NOW.minus(ago), null, null);
+        return new SessionInfo("id-" + state, state, "meu-projeto", null, null, NOW.minus(ago), null, null, null, false);
     }
 
     // ---------- aggregate ----------
@@ -106,7 +106,8 @@ class StateReaderTest {
     @Test
     void leArquivosEIgnoraInvalidos(@TempDir Path tmp) throws IOException {
         Files.writeString(tmp.resolve("abc-123"), """
-                {"state": "working", "first": "ajusta o layout", "last": "ajusta o css", "cwd": "/home/x/meu-projeto", "ide": "intellij"}
+                {"state": "working", "first": "ajusta o layout", "last": "ajusta o css", "cwd": "/home/x/meu-projeto",
+                 "project_dir": "/home/x/meu-projeto", "ide": "vscode", "chat": true}
                 """);
         Files.writeString(tmp.resolve("lixo"), "isto não é json");
 
@@ -121,7 +122,22 @@ class StateReaderTest {
         assertEquals("ajusta o css", s.lastPrompt());
         assertNotNull(s.updatedAt());
         assertEquals("/home/x/meu-projeto", s.cwd());
-        assertEquals("intellij", s.ide());
+        assertEquals("vscode", s.ide());
+        assertEquals("/home/x/meu-projeto", s.rootPath());
+        assertTrue(s.chatActive());
+    }
+
+    @Test
+    void raizDoProjetoNaoMudaComCd(@TempDir Path tmp) throws IOException {
+        // O Claude deu "cd src": o cwd mudou, a raiz do projeto não
+        Files.writeString(tmp.resolve("s1"), """
+                {"state": "working", "cwd": "/home/x/meu-projeto/src", "project_dir": "/home/x/meu-projeto"}
+                """);
+
+        SessionInfo s = new StateReader(tmp).readAll().get(0);
+
+        assertEquals("/home/x/meu-projeto/src", s.cwd());
+        assertEquals("/home/x/meu-projeto", s.rootPath());
     }
 
     @Test
@@ -136,5 +152,7 @@ class StateReaderTest {
         assertNull(s.lastPrompt());
         assertNull(s.cwd());
         assertNull(s.ide());
+        assertNull(s.rootPath());
+        assertFalse(s.chatActive());
     }
 }
