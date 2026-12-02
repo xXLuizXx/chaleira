@@ -160,9 +160,13 @@ class HookTest(unittest.TestCase):
         self.patches = [
             mock.patch.object(chaleira, "STATE_DIR", self.dir.name),
             mock.patch.object(chaleira, "detect_ide", return_value=None),
+            # Os testes podem rodar de dentro de uma sessão do Claude Code: sem as variáveis dela
+            mock.patch.dict(os.environ),
         ]
         for p in self.patches:
             p.start()
+        for var in ("CLAUDE_PROJECT_DIR", "CLAUDE_CODE_ENTRYPOINT"):
+            os.environ.pop(var, None)
 
     def tearDown(self):
         for p in self.patches:
@@ -188,6 +192,27 @@ class HookTest(unittest.TestCase):
         st = self.estado()
         self.assertEqual(st["state"], "done")
         self.assertEqual(st["first"], "faz isso")
+
+    def test_grava_a_raiz_do_projeto_que_nao_muda_com_cd(self):
+        os.environ["CLAUDE_PROJECT_DIR"] = "/tmp/meu-projeto"
+        chaleira.hook("working", {"session_id": "s1", "cwd": "/tmp/meu-projeto/src"})
+        st = self.estado()
+        self.assertEqual(st["cwd"], "/tmp/meu-projeto/src")
+        self.assertEqual(st["project_dir"], "/tmp/meu-projeto")
+
+    def test_sem_a_variavel_nao_grava_a_raiz(self):
+        chaleira.hook("working", {"session_id": "s1", "cwd": "/tmp/meu-projeto"})
+        self.assertNotIn("project_dir", self.estado())
+
+    def test_marca_sessao_do_chat_do_vscode(self):
+        os.environ["CLAUDE_CODE_ENTRYPOINT"] = "claude-vscode"
+        chaleira.hook("working", {"session_id": "s1"})
+        self.assertTrue(self.estado()["chat"])
+
+    def test_sessao_do_terminal_nao_e_chat(self):
+        os.environ["CLAUDE_CODE_ENTRYPOINT"] = "cli"
+        chaleira.hook("working", {"session_id": "s1"})
+        self.assertNotIn("chat", self.estado())
 
     def test_end_apaga_o_arquivo(self):
         chaleira.hook("working", {"session_id": "s1"})

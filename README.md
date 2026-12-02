@@ -26,7 +26,7 @@ Para Linux com GNOME. Projeto independente, sem ligação com a Anthropic.
 Com várias sessões abertas, ela mostra a mais urgente: **esperando > trabalhando > terminou > pronto**.
 
 - **Clique** na chaleira: abre um painel com todas as sessões (o primeiro pedido, a pasta, o estado e há quanto tempo mudou).
-- **Clique numa sessão do painel**: traz para a frente a janela do IntelliJ ou do VS Code onde ela roda.
+- **Clique numa sessão do painel**: traz para a frente a janela do IntelliJ ou do VS Code onde ela roda. Se a sessão for do painel de chat da extensão do VS Code, vai direto para a aba dela.
 - **Arraste** com o mouse para qualquer lugar da tela, ou para outro monitor, se você usa mais de um. Ela lembra onde ficou e volta para lá na próxima vez. Se esse monitor for desconectado, ela reaparece na tela principal.
 - **Clique direito**: menu com "Sempre por cima", "Som ao terminar", tamanho, uma demonstração dos estados, esconder e encerrar.
 
@@ -81,7 +81,7 @@ Tudo fica no seu computador. O arquivo de cada sessão guarda o estado, a pasta,
 ## Limitações
 
 - Só Claude Code e só Linux com GNOME, por enquanto.
-- O clique numa sessão leva à **janela** do projeto no IDE, não à aba exata do terminal.
+- Para sessões no terminal (do IntelliJ ou do VS Code) e no IntelliJ em geral, o clique leva à **janela** do projeto, não à aba exata do terminal. Só as sessões do chat da extensão do VS Code vão direto para a aba.
 - Se uma sessão for encerrada à força (terminal fechado, computador desligado), o Claude Code não avisa a Chaleira. Depois de 30 min sem sinal, ela deixa de contar como "trabalhando" e aparece no painel como "Pronto".
 
 ## O que vem por aí
