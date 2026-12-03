@@ -160,6 +160,7 @@ class HookTest(unittest.TestCase):
         self.patches = [
             mock.patch.object(chaleira, "STATE_DIR", self.dir.name),
             mock.patch.object(chaleira, "detect_ide", return_value=None),
+            mock.patch.object(chaleira, "claude_process", return_value=None),
             # Os testes podem rodar de dentro de uma sessão do Claude Code: sem as variáveis dela
             mock.patch.dict(os.environ),
         ]
@@ -214,6 +215,16 @@ class HookTest(unittest.TestCase):
         chaleira.hook("working", {"session_id": "s1"})
         self.assertNotIn("chat", self.estado())
 
+    def test_grava_o_processo_do_claude(self):
+        with mock.patch.object(chaleira, "claude_process", return_value=(4321, 98765, 4300)):
+            chaleira.hook("working", {"session_id": "s1"})
+        st = self.estado()
+        self.assertEqual((st["pid"], st["pid_start"], st["parent_pid"]), (4321, 98765, 4300))
+
+    def test_sem_processo_achado_nao_grava_pid(self):
+        chaleira.hook("working", {"session_id": "s1"})
+        self.assertNotIn("pid", self.estado())
+
     def test_end_apaga_o_arquivo(self):
         chaleira.hook("working", {"session_id": "s1"})
         chaleira.hook("end", {"session_id": "s1"})
@@ -230,6 +241,70 @@ class HookTest(unittest.TestCase):
         self.assertEqual(chaleira.state_file("../../etc/passwd"),
                          os.path.join(self.dir.name, "etcpasswd"))
         self.assertEqual(chaleira.state_file(""), os.path.join(self.dir.name, "default"))
+
+
+class ProcessoTest(unittest.TestCase):
+    """chaleira.py: achar o processo do Claude subindo por um /proc falso."""
+
+    def setUp(self):
+        self.proc = tempfile.TemporaryDirectory()
+        self.patch = mock.patch.object(chaleira, "PROC", self.proc.name)
+        self.patch.start()
+
+    def tearDown(self):
+        self.patch.stop()
+        self.proc.cleanup()
+
+    def processo(self, pid, ppid, argv, start=1000, nome="x"):
+        d = os.path.join(self.proc.name, str(pid))
+        os.makedirs(d)
+        with open(os.path.join(d, "cmdline"), "wb") as f:
+            f.write(b"\0".join(a.encode() for a in argv) + b"\0")
+        with open(os.path.join(d, "stat"), "w") as f:
+            # campos depois do ")": estado, ppid, 17 campos, starttime (o 22º do arquivo)
+            f.write(f"{pid} ({nome}) S {ppid} " + "0 " * 17 + f"{start} 0 0\n")
+
+    def test_acha_o_claude_no_terminal(self):
+        # hook (pai: sh) → sh → claude → fish (aba do terminal) → idea
+        self.processo(50, 40, ["/bin/sh", "-c", "python3 chaleira.py hook working"])
+        self.processo(40, 30, ["claude"], start=777)
+        self.processo(30, 20, ["/usr/bin/fish"])
+        self.processo(20, 1, ["/snap/intellij-idea-ultimate/860/bin/idea"])
+        with mock.patch.object(chaleira.os, "getppid", return_value=50):
+            self.assertEqual(chaleira.claude_process(), (40, 777, 30))
+
+    def test_acha_o_binario_da_extensao_do_vscode(self):
+        self.processo(40, 30, ["/home/x/.vscode/extensions/anthropic.claude-code-2.1.333-linux-x64/"
+                               "resources/native-binary/claude", "--output-format", "stream-json"])
+        with mock.patch.object(chaleira.os, "getppid", return_value=40):
+            self.assertEqual(chaleira.claude_process()[0], 40)
+
+    def test_acha_o_claude_instalado_pelo_npm(self):
+        self.processo(40, 30, ["node", "/usr/lib/node_modules/@anthropic-ai/claude-code/cli.js"])
+        with mock.patch.object(chaleira.os, "getppid", return_value=40):
+            self.assertEqual(chaleira.claude_process()[0], 40)
+
+    def test_nome_com_espaco_e_parenteses_nao_confunde_o_stat(self):
+        self.processo(40, 30, ["claude"], start=555, nome="meu (processo) estranho")
+        with mock.patch.object(chaleira.os, "getppid", return_value=40):
+            self.assertEqual(chaleira.claude_process(), (40, 555, 30))
+
+    def test_pasta_chamada_claude_nos_argumentos_nao_engana(self):
+        self.processo(40, 1, ["/usr/bin/fish", "/home/x/claude"])
+        with mock.patch.object(chaleira.os, "getppid", return_value=40):
+            self.assertIsNone(chaleira.claude_process())
+
+    def test_sem_claude_na_arvore_devolve_none(self):
+        self.processo(40, 30, ["/bin/sh"])
+        self.processo(30, 1, ["/usr/bin/fish"])
+        with mock.patch.object(chaleira.os, "getppid", return_value=40):
+            self.assertIsNone(chaleira.claude_process())
+
+    def test_ide_pela_arvore_continua_funcionando(self):
+        self.processo(40, 30, ["claude", "--session-id", "abc"])
+        self.processo(30, 1, ["/snap/intellij-idea-ultimate/860/bin/idea"])
+        with mock.patch.object(chaleira.os, "getppid", return_value=40):
+            self.assertEqual(chaleira.ide_from_process_tree(), "intellij")
 
 
 class TextoTest(unittest.TestCase):

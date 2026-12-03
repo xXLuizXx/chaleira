@@ -8,7 +8,8 @@ Uso:
 Os hooks são configurados pelo instalar.sh em ~/.claude/settings.json.
 Cada sessão vira um arquivo JSON em ~/.claude/chaleira-state/<session_id>:
   {"state": "working", "first": "...", "last": "...", "cwd": "/home/x/projeto/src",
-   "project_dir": "/home/x/projeto", "ide": "vscode", "chat": true}
+   "project_dir": "/home/x/projeto", "ide": "vscode", "chat": true,
+   "pid": 1234, "pid_start": 987654, "parent_pid": 1200}
 """
 import json
 import os
@@ -106,31 +107,71 @@ def is_vscode_chat():
     return os.environ.get("CLAUDE_CODE_ENTRYPOINT", "").startswith("claude-vscode")
 
 
+PROC = "/proc"  # os testes trocam por uma pasta falsa
+
+
+def ancestors(pid=None):
+    """Sobe pelos processos pais a partir do pai do hook. Para cada um, devolve
+    (pid, argv, ppid, início), onde início é o campo starttime de /proc/<pid>/stat
+    (tiques desde o boot): junto com o PID, identifica o processo mesmo se o número
+    for reaproveitado depois.
+    """
+    pid = os.getppid() if pid is None else pid
+    for _ in range(40):
+        if pid <= 1:
+            return
+        try:
+            with open(f"{PROC}/{pid}/cmdline", "rb") as f:
+                argv = [a.decode(errors="replace") for a in f.read().split(b"\0") if a]
+            with open(f"{PROC}/{pid}/stat") as f:
+                # o nome do processo, entre parênteses, pode ter espaços: corta no último ")"
+                fields = f.read().rsplit(")", 1)[1].split()
+            ppid, start = int(fields[1]), int(fields[19])
+        except (OSError, ValueError, IndexError):
+            return
+        yield pid, argv, ppid, start
+        pid = ppid
+
+
 def ide_from_process_tree():
-    """Sobe pelos processos pais (/proc) procurando o IntelliJ ou o VS Code.
+    """Sobe pelos processos pais procurando o IntelliJ ou o VS Code.
 
     Qualquer jeito de rodar o Claude de dentro do IDE (terminal, plugin, painel de chat)
     tem o processo do IDE como ancestral. Olha só o executável (argv[0]), não os argumentos,
     para uma pasta chamada "intellij-algo" não enganar.
     """
-    pid = os.getppid()
-    for _ in range(40):
-        if pid <= 1:
-            return None
-        try:
-            with open(f"/proc/{pid}/cmdline", "rb") as f:
-                exe = f.read().split(b"\0", 1)[0].decode(errors="replace").lower()
-            with open(f"/proc/{pid}/stat") as f:
-                ppid = int(f.read().rsplit(")", 1)[1].split()[1])
-        except (OSError, ValueError, IndexError):
-            return None
+    for _, argv, _, _ in ancestors():
+        exe = (argv[0] if argv else "").lower()
         name = os.path.basename(exe)
         # Snap: /snap/intellij-idea-ultimate/.../jbr/bin/java; Toolbox: .../intellij-idea-.../bin/idea
         if "intellij-idea" in exe or "/idea-i" in exe or name in ("idea", "idea.sh"):
             return "intellij"
         if name in ("code", "code-insiders") or "/snap/code/" in exe:
             return "vscode"
-        pid = ppid
+    return None
+
+
+def is_claude(argv):
+    """O processo é o Claude Code? Binário "claude" (instalação nativa, extensão do VS Code)
+    ou node rodando o pacote npm (@anthropic-ai/claude-code)."""
+    if not argv:
+        return False
+    if os.path.basename(argv[0]) == "claude":
+        return True
+    return (os.path.basename(argv[0]) in ("node", "nodejs") and len(argv) > 1
+            and ("@anthropic-ai/claude-code" in argv[1] or os.path.basename(argv[1]) == "claude"))
+
+
+def claude_process():
+    """O processo do Claude Code que chamou o hook: (pid, início, pid do pai) ou None.
+
+    O app usa para saber se a sessão ainda existe: se o processo sumiu sem o SessionEnd
+    (computador desligado, travamento, kill -9), a sessão morreu. O pai é o shell da aba
+    do terminal, guardado para um dia focar a aba certa.
+    """
+    for pid, argv, ppid, start in ancestors():
+        if is_claude(argv):
+            return pid, start, ppid
     return None
 
 
@@ -156,6 +197,10 @@ def hook(state, data):
         st["ide"] = ide
     if is_vscode_chat():
         st["chat"] = True  # painel de chat da extensão: dá para ir direto à aba pelo session_id
+    proc = claude_process()
+    if proc:
+        # Regrava a cada evento: um "claude --resume" continua a mesma sessão em outro processo
+        st["pid"], st["pid_start"], st["parent_pid"] = proc
     prompt = data.get("prompt")
     if state == "working" and prompt and is_real_prompt(prompt):
         prompt = clean_prompt(prompt)
