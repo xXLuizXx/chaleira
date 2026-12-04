@@ -14,12 +14,12 @@ import java.util.concurrent.TimeUnit;
  * O diff de um arquivo editado por uma sessão, pelo {@code git} do sistema.
  *
  * <p>Compara com o último commit ({@code git diff HEAD}), então mostra tudo o que ainda não foi
- * commitado nesse arquivo, inclusive o que estava mudado antes da sessão. Arquivo novo (fora do
- * git) aparece inteiro como adicionado. Nada aqui roda na thread do Swing: o git pode demorar.
+ * commitado nesse arquivo, inclusive o que estava mudado antes da sessão. Arquivo novo (ainda
+ * fora do git) e arquivo fora de qualquer repositório aparecem inteiros, como adicionados. As linhas são quebradas para desenhar pelo {@link DiffLines}. Nada aqui roda na thread do Swing: o git pode demorar.
  */
 public final class GitDiff {
 
-    /** O que deu para mostrar. */
+    /** O que deu para mostrar. NOT_IN_REPO também traz o arquivo inteiro como diff. */
     public enum Kind { CHANGED, NEW_FILE, NO_CHANGES, NOT_IN_REPO, MISSING, ERROR }
 
     /**
@@ -29,9 +29,6 @@ public final class GitDiff {
      */
     public record Result(Kind kind, String text, boolean cut) {
     }
-
-    /** Tipo de linha de um diff unificado, para colorir. */
-    public enum LineKind { ADDED, REMOVED, HUNK, HEADER, CONTEXT }
 
     static final int MAX_BYTES = 512 * 1024;
     private static final long TIMEOUT_SECONDS = 5;
@@ -50,17 +47,17 @@ public final class GitDiff {
                 if (!Files.isRegularFile(file)) {
                     return new Result(Kind.MISSING, "O arquivo não existe mais.", false);
                 }
-                return new Result(Kind.NOT_IN_REPO,
-                        "Este arquivo não está num repositório git, então não há com o que comparar.", false);
+                // Sem versão anterior para comparar: mostra o arquivo inteiro como está agora
+                Run whole = wholeFile(dir, file);
+                if (whole.exit > 1) return error(whole);
+                return new Result(Kind.NOT_IN_REPO, whole.out, whole.cut);
             }
             boolean tracked = git(dir, "ls-files", "--error-unmatch", "--", file.toString()).exit == 0;
             if (!tracked) {
                 if (!Files.isRegularFile(file)) {
                     return new Result(Kind.MISSING, "O arquivo foi apagado e nunca entrou no git.", false);
                 }
-                // --no-index compara dois caminhos fora do git; sai com 1 quando há diferença
-                Run added = git(dir, "diff", "--no-color", "--no-ext-diff", "--no-index", "--",
-                        "/dev/null", file.toString());
+                Run added = wholeFile(dir, file);
                 if (added.exit > 1) return error(added);
                 return new Result(Kind.NEW_FILE, added.out, added.cut);
             }
@@ -85,21 +82,6 @@ public final class GitDiff {
         }
     }
 
-    /** Para colorir: o tipo de uma linha do diff. */
-    public static LineKind classify(String line) {
-        if (line.startsWith("+++") || line.startsWith("---")) return LineKind.HEADER;
-        if (line.startsWith("+")) return LineKind.ADDED;
-        if (line.startsWith("-")) return LineKind.REMOVED;
-        if (line.startsWith("@@")) return LineKind.HUNK;
-        if (line.startsWith("diff ") || line.startsWith("index ") || line.startsWith("new file")
-                || line.startsWith("deleted file") || line.startsWith("similarity ")
-                || line.startsWith("rename ") || line.startsWith("old mode") || line.startsWith("new mode")
-                || line.startsWith("Binary files")) {
-            return LineKind.HEADER;
-        }
-        return LineKind.CONTEXT;
-    }
-
     /**
      * O nome para mostrar: o caminho relativo à raiz do projeto quando o arquivo está dentro dela,
      * senão só o nome do arquivo.
@@ -114,6 +96,12 @@ public final class GitDiff {
         }
         Path name = path.getFileName();
         return name != null ? name.toString() : file;
+    }
+
+    /** O arquivo inteiro como adicionado. O --no-index funciona dentro ou fora de um repositório
+     *  e sai com 1 quando há diferença (sempre há, comparando com /dev/null). */
+    private static Run wholeFile(Path dir, Path file) throws IOException, InterruptedException {
+        return git(dir, "diff", "--no-color", "--no-ext-diff", "--no-index", "--", "/dev/null", file.toString());
     }
 
     private static Result error(Run run) {

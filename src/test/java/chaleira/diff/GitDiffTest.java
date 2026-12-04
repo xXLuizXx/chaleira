@@ -11,7 +11,6 @@ import java.util.List;
 import java.util.concurrent.TimeUnit;
 
 import static chaleira.diff.GitDiff.Kind.*;
-import static chaleira.diff.GitDiff.LineKind;
 import static org.junit.jupiter.api.Assertions.*;
 
 /** GitDiff com um repositório git de verdade numa pasta temporária. */
@@ -103,10 +102,20 @@ class GitDiffTest {
     }
 
     @Test
-    void foraDeRepositorio(@TempDir Path tmp) throws Exception {
-        Path solto = Files.writeString(tmp.resolve("solto.txt"), "x\n");
+    void foraDeRepositorioMostraOArquivoInteiro(@TempDir Path tmp) throws Exception {
+        Path solto = Files.writeString(tmp.resolve("solto.txt"), "primeira\nsegunda\n");
 
-        assertEquals(NOT_IN_REPO, GitDiff.of(solto).kind());
+        GitDiff.Result r = GitDiff.of(solto);
+
+        assertEquals(NOT_IN_REPO, r.kind());
+        DiffLines.Parsed p = DiffLines.parse(r.text());
+        assertEquals(2, p.added());
+        assertEquals(new DiffLines.Row(DiffLines.Kind.ADDED, 0, 1, "primeira"), p.rows().get(1));
+    }
+
+    @Test
+    void foraDeRepositorioEApagado(@TempDir Path tmp) {
+        assertEquals(MISSING, GitDiff.of(tmp.resolve("sumiu.txt")).kind());
     }
 
     @Test
@@ -125,19 +134,6 @@ class GitDiffTest {
         assertEquals(NEW_FILE, r.kind());
         assertTrue(r.cut());
         assertTrue(r.text().length() <= GitDiff.MAX_BYTES);
-    }
-
-    @Test
-    void classificaAsLinhasDoDiff() {
-        assertEquals(LineKind.HEADER, GitDiff.classify("diff --git a/a.txt b/a.txt"));
-        assertEquals(LineKind.HEADER, GitDiff.classify("index 1234..5678 100644"));
-        assertEquals(LineKind.HEADER, GitDiff.classify("--- a/a.txt"));
-        assertEquals(LineKind.HEADER, GitDiff.classify("+++ b/a.txt"));
-        assertEquals(LineKind.HUNK, GitDiff.classify("@@ -1,2 +1,2 @@"));
-        assertEquals(LineKind.ADDED, GitDiff.classify("+nova"));
-        assertEquals(LineKind.REMOVED, GitDiff.classify("-velha"));
-        assertEquals(LineKind.CONTEXT, GitDiff.classify(" igual"));
-        assertEquals(LineKind.CONTEXT, GitDiff.classify(""));
     }
 
     @Test

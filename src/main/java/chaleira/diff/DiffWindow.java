@@ -1,220 +1,487 @@
 package chaleira.diff;
 
 import chaleira.sessao.SessionInfo;
+import chaleira.ui.Pill;
+import chaleira.ui.Popups;
+import chaleira.ui.ThinScrollBar;
 
 import javax.swing.*;
+import javax.swing.border.CompoundBorder;
 import javax.swing.border.EmptyBorder;
-import javax.swing.text.BadLocationException;
-import javax.swing.text.SimpleAttributeSet;
-import javax.swing.text.StyleConstants;
-import javax.swing.text.StyledDocument;
+import javax.swing.border.MatteBorder;
 import java.awt.*;
+import java.awt.event.InputEvent;
+import java.awt.event.KeyEvent;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
+import java.awt.event.WindowAdapter;
+import java.awt.event.WindowEvent;
+import java.awt.geom.RoundRectangle2D;
 import java.nio.file.Path;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.prefs.Preferences;
 
 /**
  * Janela com os arquivos que uma sessão editou e o diff de cada um ({@link GitDiff}).
  *
- * <p>À esquerda, a lista de arquivos (o mais recente no topo); à direita, o diff colorido do
- * arquivo escolhido. Uma janela por sessão: abrir de novo traz a mesma para a frente.
- * É uma janela comum (com borda, redimensionável), não fica sempre por cima.
+ * <p>À esquerda, os arquivos (o mais recente no topo) com a contagem de linhas +/−; à direita,
+ * um cabeçalho com o arquivo, um selo (NOVO, MODIFICADO…) e o botão Atualizar, e o diff
+ * desenhado pela {@link DiffView}. O git roda para todos os arquivos de uma vez, fora da thread
+ * do Swing, ao abrir e no Atualizar. Uma janela por sessão: abrir de novo traz a mesma para a
+ * frente.
+ *
+ * <p>É um popup da chaleira, como o painel de sessões: janela filha do mascote, sem barra de
+ * título nem ícone próprio na barra de tarefas, aberta perto dele. Arrasta pelo cabeçalho ou pelo
+ * topo da lista; maximiza no botão ⤢ ou com dois cliques no cabeçalho. Fecha no ✕, com Esc ou ao
+ * clicar fora (como filha de uma janela sempre por cima, ela também ficaria por cima de tudo).
  */
 public final class DiffWindow {
 
-    private static final Color BG = new Color(0x1E, 0x1A, 0x18);
-    private static final Color SIDE = new Color(0x2A, 0x24, 0x21);
+    private static final Color SIDE = new Color(0x26, 0x20, 0x1D);
+    private static final Color SIDE_SELECTED = new Color(0x36, 0x2D, 0x29);
+    private static final Color HEADER = new Color(0x22, 0x1D, 0x1A);
+    private static final Color LINE = new Color(0x3A, 0x31, 0x2C);
     private static final Color TEXT = new Color(0xF3, 0xEC, 0xE7);
-    private static final Color MUTED = new Color(0xB5, 0xA9, 0xA1);
-    private static final Color ADDED = new Color(0x7F, 0xD6, 0x8F);
-    private static final Color ADDED_BG = new Color(0x1F, 0x3A, 0x26);
-    private static final Color REMOVED = new Color(0xF0, 0x8A, 0x80);
-    private static final Color REMOVED_BG = new Color(0x45, 0x22, 0x20);
-    private static final Color HUNK = new Color(0x5B, 0xA8, 0xE0);
+    private static final Color MUTED = new Color(0xA8, 0x9C, 0x94);
     private static final Color ACCENT = new Color(0xD9, 0x77, 0x57);
+    private static final Color GREEN = new Color(0x6F, 0xD0, 0x86);
+    private static final Color RED = new Color(0xF0, 0x86, 0x7C);
 
-    /** Janelas abertas, por session_id. Só mexida na thread do Swing. */
-    private static final Map<String, DiffWindow> OPEN = new HashMap<>();
+    private static final int GAP = 8;
+    /** Mesmo nó de preferências da chaleira (tamanho, posição, som). */
+    private static final Preferences PREFS = Preferences.userRoot().node("chaleira");
+    private static final String FONT_KEY = "diffFontSize";
 
-    private final JFrame frame;
+    /** O popup aberto (um por vez). Só mexido na thread do Swing. */
+    private static DiffWindow current;
+
+    /** O resultado do git para um arquivo, já quebrado em linhas e com as cores da linguagem. */
+    private record Entry(GitDiff.Result result, DiffLines.Parsed parsed, List<List<Syntax.Span>> spans) {
+    }
+
+    private final JDialog dialog;
+    private final JLabel subject = new JLabel(" ");
     private final DefaultListModel<String> files = new DefaultListModel<>();
     private final JList<String> fileList = new JList<>(files);
-    private final JTextPane diffPane = new JTextPane();
-    private final JLabel status = new JLabel(" ");
-    private SessionInfo session;
-    /** Conta as cargas: a resposta de um git antigo não sobrescreve a do arquivo escolhido depois. */
+    private final Map<String, Entry> entries = new HashMap<>();
+    private final DiffView diffView = new DiffView(PREFS.getInt(FONT_KEY, DiffView.DEFAULT_FONT));
+    private final JLabel message = new JLabel();
+    private final JPanel body = new JPanel(new CardLayout());
+    private final JLabel title = new JLabel(" ");
+    private final JLabel folder = new JLabel(" ");
+    private final Pill badge = new Pill("", LINE, TEXT);
+    private final Pill maximize = new Pill("⤢", LINE, TEXT);
+    /** Onde a janela estava antes de maximizar; null = não está maximizada. */
+    private Rectangle restoreBounds;
+    private final JLabel stats = new JLabel();
+    private String root;
+    /** Conta as cargas: a resposta de um git antigo não sobrescreve a de um Atualizar mais novo. */
     private int loadId;
 
     /**
-     * Abre (ou traz para a frente) a janela da sessão, já mostrando o arquivo pedido.
+     * Abre o popup com os arquivos da sessão, já mostrando o arquivo pedido.
      *
-     * @param icons os ícones da janela do mascote, para a barra de tarefas mostrar a chaleira
+     * @param owner a janela do mascote
+     * @param pet   onde o mascote está na tela, para abrir perto dele
      */
-    public static void open(SessionInfo session, String file, List<? extends Image> icons) {
-        DiffWindow w = OPEN.computeIfAbsent(session.sessionId(), id -> new DiffWindow(icons));
-        w.show(session, file);
+    public static void open(SessionInfo session, String file, Window owner, Rectangle pet) {
+        if (current == null || current.dialog.getOwner() != owner) {
+            current = new DiffWindow(owner);
+        }
+        current.show(session, file, pet);
     }
 
-    private DiffWindow(List<? extends Image> icons) {
-        frame = new JFrame();
-        frame.setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
-        if (icons != null && !icons.isEmpty()) frame.setIconImages(icons);
-        frame.addWindowListener(new java.awt.event.WindowAdapter() {
+    private DiffWindow(Window owner) {
+        dialog = new JDialog(owner);
+        dialog.setUndecorated(true);
+        dialog.setModalityType(Dialog.ModalityType.MODELESS);
+        dialog.setBackground(new Color(0, 0, 0, 0));   // cantos arredondados (com transparência)
+        dialog.setDefaultCloseOperation(WindowConstants.HIDE_ON_CLOSE);
+        dialog.addWindowFocusListener(new WindowAdapter() {
             @Override
-            public void windowClosed(java.awt.event.WindowEvent e) {
-                OPEN.values().remove(DiffWindow.this);
+            public void windowLostFocus(WindowEvent e) {
+                // Foco foi para um menu ou dica do próprio popup: continua aberto
+                Window to = e.getOppositeWindow();
+                if (to == null || to.getOwner() != dialog) dialog.setVisible(false);
             }
         });
+        key(KeyEvent.VK_ESCAPE, 0, () -> dialog.setVisible(false));
+        int ctrl = InputEvent.CTRL_DOWN_MASK;
+        for (int k : new int[]{KeyEvent.VK_EQUALS, KeyEvent.VK_PLUS, KeyEvent.VK_ADD}) key(k, ctrl, () -> zoom(+1));
+        for (int k : new int[]{KeyEvent.VK_MINUS, KeyEvent.VK_SUBTRACT}) key(k, ctrl, () -> zoom(-1));
+        for (int k : new int[]{KeyEvent.VK_0, KeyEvent.VK_NUMPAD0}) key(k, ctrl, () -> zoom(0));
+        key(KeyEvent.VK_EQUALS, ctrl | InputEvent.SHIFT_DOWN_MASK, () -> zoom(+1));   // Ctrl + "+" no teclado ABNT/US
 
+        // ---- lista de arquivos ----
         fileList.setBackground(SIDE);
-        fileList.setForeground(TEXT);
-        fileList.setSelectionBackground(ACCENT);
-        fileList.setSelectionForeground(Color.WHITE);
         fileList.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
-        fileList.setFixedCellHeight(24);
-        fileList.setBorder(new EmptyBorder(6, 6, 6, 6));
+        fileList.setCellRenderer(new FileCell());
         fileList.addListSelectionListener(e -> {
-            if (!e.getValueIsAdjusting()) load();
+            if (!e.getValueIsAdjusting()) showSelected();
         });
+        JLabel sideTitle = new JLabel("ARQUIVOS EDITADOS");
+        sideTitle.setForeground(MUTED);
+        sideTitle.setFont(sideTitle.getFont().deriveFont(Font.BOLD, 11f));
+        sideTitle.setBorder(new EmptyBorder(14, 14, 2, 14));
+        subject.setForeground(TEXT);
+        subject.setFont(subject.getFont().deriveFont(Font.PLAIN, 12f));
+        subject.setBorder(new EmptyBorder(0, 14, 10, 14));
+        JPanel sideTop = new JPanel(new BorderLayout());
+        sideTop.setOpaque(false);
+        sideTop.add(sideTitle, BorderLayout.NORTH);
+        sideTop.add(subject, BorderLayout.CENTER);
+        JScrollPane listScroll = scroll(fileList, SIDE);
+        JPanel side = new JPanel(new BorderLayout());
+        side.setBackground(SIDE);
+        side.setBorder(new MatteBorder(0, 0, 0, 1, LINE));
+        side.add(sideTop, BorderLayout.NORTH);
+        side.add(listScroll, BorderLayout.CENTER);
+        side.setPreferredSize(new Dimension(270, 0));
 
-        diffPane.setEditable(false);
-        diffPane.setBackground(BG);
-        diffPane.setForeground(TEXT);
-        diffPane.setCaretColor(TEXT);
-        diffPane.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 13));
-        diffPane.setBorder(new EmptyBorder(8, 10, 8, 10));
-
-        JScrollPane left = new JScrollPane(fileList);
-        left.setBorder(null);
-        left.getViewport().setBackground(SIDE);
-        JScrollPane right = new JScrollPane(diffPane);
-        right.setBorder(null);
-        right.getViewport().setBackground(BG);
-
-        JSplitPane split = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, left, right);
-        split.setDividerLocation(260);
-        split.setDividerSize(4);
-        split.setBorder(null);
-
-        JButton refresh = new JButton("Atualizar");
+        // ---- cabeçalho do arquivo ----
+        title.setForeground(TEXT);
+        title.setFont(title.getFont().deriveFont(Font.BOLD, 15f));
+        folder.setForeground(MUTED);
+        folder.setFont(folder.getFont().deriveFont(Font.PLAIN, 12f));
+        stats.setFont(stats.getFont().deriveFont(Font.BOLD, 12.5f));
+        JPanel titleLine = row(title, badge, stats);
+        JPanel titles = new JPanel();
+        titles.setOpaque(false);
+        titles.setLayout(new BoxLayout(titles, BoxLayout.Y_AXIS));
+        titleLine.setAlignmentX(Component.LEFT_ALIGNMENT);
+        folder.setAlignmentX(Component.LEFT_ALIGNMENT);
+        titles.add(titleLine);
+        titles.add(Box.createVerticalStrut(3));
+        titles.add(folder);
+        Pill refresh = new Pill("↻  Atualizar", LINE, TEXT).onClick(this::load);
         refresh.setToolTipText("Roda o git diff de novo");
-        refresh.addActionListener(e -> load());
-        status.setForeground(MUTED);
+        Pill smaller = new Pill("A−", LINE, TEXT).onClick(() -> zoom(-1));
+        smaller.setToolTipText("Diminuir o texto (Ctrl −)");
+        Pill bigger = new Pill("A+", LINE, TEXT).onClick(() -> zoom(+1));
+        bigger.setToolTipText("Aumentar o texto (Ctrl +; Ctrl 0 volta ao normal)");
+        maximize.onClick(this::toggleMaximize);
+        maximize.setToolTipText("Maximizar (ou dois cliques no cabeçalho)");
+        Pill close = new Pill("✕", LINE, TEXT).onClick(() -> dialog.setVisible(false));
+        close.setToolTipText("Fechar (Esc)");
+        JPanel refreshBox = new JPanel(new GridBagLayout());   // centraliza na vertical
+        refreshBox.setOpaque(false);
+        refreshBox.add(smaller);
+        refreshBox.add(Box.createHorizontalStrut(4));
+        refreshBox.add(bigger);
+        refreshBox.add(Box.createHorizontalStrut(12));
+        refreshBox.add(refresh);
+        refreshBox.add(Box.createHorizontalStrut(8));
+        refreshBox.add(maximize);
+        refreshBox.add(Box.createHorizontalStrut(6));
+        refreshBox.add(close);
+        JPanel header = new JPanel(new BorderLayout(12, 0));
+        header.setBackground(HEADER);
+        header.setBorder(new CompoundBorder(new MatteBorder(0, 0, 1, 0, LINE), new EmptyBorder(12, 16, 12, 16)));
+        header.add(titles, BorderLayout.CENTER);
+        header.add(refreshBox, BorderLayout.EAST);
+        MouseAdapter mover = mover();
+        draggable(header, mover);
+        draggable(sideTop, mover);
 
-        JPanel bottom = new JPanel(new BorderLayout());
-        bottom.setBackground(SIDE);
-        bottom.setBorder(new EmptyBorder(6, 10, 6, 10));
-        bottom.add(status, BorderLayout.CENTER);
-        bottom.add(refresh, BorderLayout.EAST);
+        // ---- corpo: o diff ou uma mensagem ----
+        message.setForeground(MUTED);
+        message.setFont(message.getFont().deriveFont(Font.PLAIN, 14f));
+        message.setHorizontalAlignment(SwingConstants.CENTER);
+        JPanel messageBox = new JPanel(new BorderLayout());
+        messageBox.setBackground(DiffView.BG);
+        messageBox.setBorder(new EmptyBorder(24, 24, 24, 24));
+        messageBox.add(message, BorderLayout.CENTER);
+        JScrollPane diffScroll = scroll(diffView, DiffView.BG);
+        // Ctrl + roda do mouse muda o tamanho do texto; sem o Ctrl, rola normalmente
+        diffView.addMouseWheelListener(e -> {
+            if (e.isControlDown()) {
+                zoom(e.getWheelRotation() < 0 ? +1 : -1);
+            } else {
+                diffScroll.dispatchEvent(SwingUtilities.convertMouseEvent(diffView, e, diffScroll));
+            }
+        });
+        body.add(diffScroll, "diff");
+        body.add(messageBox, "message");
 
-        JPanel content = new JPanel(new BorderLayout());
-        content.add(split, BorderLayout.CENTER);
-        content.add(bottom, BorderLayout.SOUTH);
-        frame.setContentPane(content);
-        frame.setSize(1000, 650);
-        frame.setLocationRelativeTo(null);
+        JPanel main = new JPanel(new BorderLayout());
+        main.add(header, BorderLayout.NORTH);
+        main.add(body, BorderLayout.CENTER);
+
+        // Fundo arredondado com contorno; os filhos não pintam por cima dos cantos graças à margem
+        JPanel content = new JPanel(new BorderLayout()) {
+            @Override
+            protected void paintComponent(Graphics g) {
+                Graphics2D g2 = (Graphics2D) g.create();
+                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                RoundRectangle2D shape = new RoundRectangle2D.Double(0, 0, getWidth() - 1, getHeight() - 1, 18, 18);
+                g2.setColor(SIDE);
+                g2.fill(shape);
+                g2.setColor(LINE);
+                g2.draw(shape);
+                g2.dispose();
+            }
+        };
+        content.setOpaque(false);
+        content.setBorder(new EmptyBorder(6, 6, 6, 6));
+        JPanel inner = new JPanel(new BorderLayout());
+        inner.add(side, BorderLayout.WEST);
+        inner.add(main, BorderLayout.CENTER);
+        content.add(inner, BorderLayout.CENTER);
+        dialog.setContentPane(content);
     }
 
-    private void show(SessionInfo s, String file) {
-        session = s;
-        String title = s.firstPrompt() != null ? s.firstPrompt() : (s.project() != null ? s.project() : "sessão");
-        frame.setTitle("Arquivos editados · " + shorten(title, 60));
+    private void show(SessionInfo s, String file, Rectangle pet) {
+        root = s.rootPath() != null ? s.rootPath() : s.cwd();
+        String about = s.firstPrompt() != null ? s.firstPrompt() : (s.project() != null ? s.project() : "sessão");
+        subject.setText(shorten(about, 34));
+        subject.setToolTipText(about);
 
-        // O mais recente no topo (no arquivo de estado ele é o último)
         files.clear();
         List<String> edited = s.editedFiles();
-        for (int i = edited.size() - 1; i >= 0; i--) {
+        for (int i = edited.size() - 1; i >= 0; i--) {   // o mais recente no topo
             files.addElement(edited.get(i));
         }
-        fileList.setCellRenderer(new FileRenderer(s.rootPath() != null ? s.rootPath() : s.cwd()));
         int index = file != null ? files.indexOf(file) : -1;
-        fileList.setSelectedIndex(Math.max(index, 0));   // dispara o load()
+        fileList.setSelectedIndex(Math.max(index, 0));
+        load();
 
-        frame.setVisible(true);
-        frame.setState(Frame.NORMAL);
-        frame.toFront();
-        frame.requestFocus();
+        // Ocupa boa parte da tela do mascote, sem passar dela
+        Rectangle screen = Popups.screenOf(pet);
+        if (restoreBounds == null) {   // maximizada continua maximizada
+            dialog.setSize(Math.min(1040, screen.width - 2 * GAP), Math.min(660, screen.height * 3 / 4));
+            Popups.place(dialog, pet, GAP);
+        }
+        dialog.setVisible(true);
+        dialog.toFront();
+        dialog.requestFocus();
+        fileList.requestFocusInWindow();
     }
 
+    /** Roda o git para todos os arquivos da lista, fora da thread do Swing. */
     private void load() {
-        String file = fileList.getSelectedValue();
         int id = ++loadId;
-        if (file == null) {
-            showText("Nenhum arquivo editado.", null);
-            return;
-        }
-        status.setText("Rodando git diff…");
-        new SwingWorker<GitDiff.Result, Void>() {
+        List<String> paths = java.util.Collections.list(files.elements());
+        entries.clear();
+        fileList.repaint();
+        showSelected();
+        new SwingWorker<Map<String, Entry>, Void>() {
             @Override
-            protected GitDiff.Result doInBackground() {
-                return GitDiff.of(Path.of(file));
+            protected Map<String, Entry> doInBackground() {
+                Map<String, Entry> result = new LinkedHashMap<>();
+                for (String path : paths) {
+                    GitDiff.Result r = GitDiff.of(Path.of(path));
+                    boolean hasDiff = r.kind() == GitDiff.Kind.CHANGED || r.kind() == GitDiff.Kind.NEW_FILE
+                            || r.kind() == GitDiff.Kind.NOT_IN_REPO;
+                    DiffLines.Parsed parsed = hasDiff ? DiffLines.parse(r.text()) : null;
+                    List<List<Syntax.Span>> colors = parsed != null
+                            ? Syntax.highlight(parsed.rows(), Syntax.styleFor(Path.of(path))) : List.of();
+                    result.put(path, new Entry(r, parsed, colors));
+                }
+                return result;
             }
 
             @Override
             protected void done() {
-                if (id != loadId) return;   // o usuário já escolheu outro arquivo
+                if (id != loadId) return;
                 try {
-                    showResult(get(), file);
+                    entries.putAll(get());
                 } catch (Exception e) {
-                    showText("Erro ao calcular o diff: " + e.getMessage(), file);
+                    message.setText("Erro ao calcular o diff: " + e.getMessage());
                 }
+                fileList.repaint();
+                showSelected();
             }
         }.execute();
     }
 
-    private void showResult(GitDiff.Result result, String file) {
-        switch (result.kind()) {
-            case CHANGED, NEW_FILE -> {
-                showDiff(result.text());
-                String what = result.kind() == GitDiff.Kind.NEW_FILE ? "Arquivo novo (fora do git)" : "Mudanças desde o último commit";
-                status.setText(what + (result.cut() ? " · diff grande demais, cortado" : "") + " · " + file);
+    private void showSelected() {
+        String file = fileList.getSelectedValue();
+        if (file == null) {
+            setHeader("Nenhum arquivo editado", " ", null, null, "");
+            showMessage("Esta sessão ainda não editou arquivos.");
+            return;
+        }
+        String name = Path.of(file).getFileName().toString();
+        String relative = GitDiff.displayName(file, root);
+        String dir = relative.contains("/") ? relative.substring(0, relative.lastIndexOf('/')) : "";
+        boolean insideRoot = root != null && Path.of(file).startsWith(Path.of(root));
+        String where = insideRoot ? (dir.isEmpty() ? "raiz do projeto" : dir) : String.valueOf(Path.of(file).getParent());
+        Entry entry = entries.get(file);
+        if (entry == null) {
+            setHeader(name, where, null, null, "");
+            showMessage("Rodando git diff…");
+            return;
+        }
+        GitDiff.Result r = entry.result();
+        DiffLines.Parsed p = entry.parsed();
+        switch (r.kind()) {
+            case CHANGED, NEW_FILE, NOT_IN_REPO -> {
+                boolean outside = r.kind() == GitDiff.Kind.NOT_IN_REPO;
+                boolean isNew = r.kind() == GitDiff.Kind.NEW_FILE;
+                boolean deleted = !isNew && p.added() == 0 && p.removed() > 0 && !java.nio.file.Files.exists(Path.of(file));
+                String label = outside ? "FORA DO GIT" : isNew ? "NOVO" : deleted ? "APAGADO" : "MODIFICADO";
+                Color color = outside ? new Color(0x5A, 0x4A, 0x2A) : isNew ? new Color(0x2E, 0x6B, 0x45)
+                        : deleted ? new Color(0x7A, 0x33, 0x2E) : new Color(0x2F, 0x50, 0x70);
+                String cut = r.cut() ? "   · diff grande, cortado" : "";
+                // Fora do git não há versão anterior: o "+N" seria só o tamanho do arquivo
+                String info = outside
+                        ? "<font color='" + hex(MUTED) + "'>arquivo inteiro · " + p.added() + " linhas</font>"
+                        : statsHtml(p.added(), p.removed());
+                setHeader(name, where, label, color, info + cut);
+                if (p.binary()) {
+                    showMessage("Arquivo binário: o git não mostra as linhas.");
+                } else {
+                    diffView.setRows(p.rows(), entry.spans());
+                    ((CardLayout) body.getLayout()).show(body, "diff");
+                }
             }
-            default -> showText(result.text(), file);
+            case NO_CHANGES -> {
+                setHeader(name, where, "SEM MUDANÇAS", LINE, "");
+                showMessage(r.text());
+            }
+            default -> {
+                setHeader(name, where, null, null, "");
+                showMessage(r.text());
+            }
         }
     }
 
-    private void showText(String text, String file) {
-        diffPane.setText("");
-        append(diffPane.getStyledDocument(), text, style(MUTED, null));
-        diffPane.setCaretPosition(0);
-        status.setText(file != null ? file : " ");
-    }
-
-    private void showDiff(String text) {
-        StyledDocument doc = new javax.swing.text.DefaultStyledDocument();
-        SimpleAttributeSet added = style(ADDED, ADDED_BG);
-        SimpleAttributeSet removed = style(REMOVED, REMOVED_BG);
-        SimpleAttributeSet hunk = style(HUNK, null);
-        SimpleAttributeSet header = style(MUTED, null);
-        SimpleAttributeSet context = style(TEXT, null);
-        for (String line : text.split("\n", -1)) {
-            SimpleAttributeSet attrs = switch (GitDiff.classify(line)) {
-                case ADDED -> added;
-                case REMOVED -> removed;
-                case HUNK -> hunk;
-                case HEADER -> header;
-                case CONTEXT -> context;
-            };
-            append(doc, line + "\n", attrs);
+    /** Maximiza na tela onde a janela está (menos as barras do sistema) ou volta ao tamanho de antes. */
+    private void toggleMaximize() {
+        if (restoreBounds != null) {
+            dialog.setBounds(restoreBounds);
+            restoreBounds = null;
+            maximize.setText("⤢");
+            maximize.setToolTipText("Maximizar (ou dois cliques no cabeçalho)");
+        } else {
+            restoreBounds = dialog.getBounds();
+            GraphicsConfiguration gc = dialog.getGraphicsConfiguration();
+            Rectangle screen = gc.getBounds();
+            Insets bars = Toolkit.getDefaultToolkit().getScreenInsets(gc);
+            dialog.setBounds(screen.x + bars.left + GAP, screen.y + bars.top + GAP,
+                    screen.width - bars.left - bars.right - 2 * GAP,
+                    screen.height - bars.top - bars.bottom - 2 * GAP);
+            maximize.setText("❐");
+            maximize.setToolTipText("Restaurar o tamanho (ou dois cliques no cabeçalho)");
         }
-        diffPane.setStyledDocument(doc);   // documento montado fora da tela: troca de uma vez
-        diffPane.setCaretPosition(0);
+        // A regra da coluna 120 é para a janela normal; maximizada, as linhas aparecem inteiras
+        diffView.setWrapEnabled(restoreBounds == null);
+        dialog.validate();
     }
 
-    private static SimpleAttributeSet style(Color fg, Color bg) {
-        SimpleAttributeSet attrs = new SimpleAttributeSet();
-        StyleConstants.setForeground(attrs, fg);
-        if (bg != null) StyleConstants.setBackground(attrs, bg);
-        return attrs;
+    /**
+     * Arrasta a janela pelo cabeçalho. Dois cliques maximizam ou restauram. Arrastar uma janela
+     * maximizada volta ao tamanho de antes, com o mouse no mesmo ponto proporcional do cabeçalho.
+     */
+    private MouseAdapter mover() {
+        return new MouseAdapter() {
+            private Point grab;   // onde o mouse pegou, relativo ao canto da janela
+
+            @Override
+            public void mousePressed(MouseEvent e) {
+                if (!SwingUtilities.isLeftMouseButton(e)) return;
+                Point onScreen = e.getLocationOnScreen();
+                grab = new Point(onScreen.x - dialog.getX(), onScreen.y - dialog.getY());
+            }
+
+            @Override
+            public void mouseDragged(MouseEvent e) {
+                if (grab == null) return;
+                Point onScreen = e.getLocationOnScreen();
+                if (restoreBounds != null) {
+                    double ratio = grab.x / (double) dialog.getWidth();
+                    toggleMaximize();
+                    grab = new Point((int) (ratio * dialog.getWidth()), grab.y);
+                }
+                dialog.setLocation(onScreen.x - grab.x, onScreen.y - grab.y);
+            }
+
+            @Override
+            public void mouseReleased(MouseEvent e) {
+                grab = null;
+            }
+
+            @Override
+            public void mouseClicked(MouseEvent e) {
+                if (SwingUtilities.isLeftMouseButton(e) && e.getClickCount() == 2) toggleMaximize();
+            }
+        };
     }
 
-    private static void append(StyledDocument doc, String text, SimpleAttributeSet attrs) {
-        try {
-            doc.insertString(doc.getLength(), text, attrs);
-        } catch (BadLocationException e) {
-            throw new IllegalStateException(e);
+    /**
+     * Liga o arrastar no componente e nos filhos. Os rótulos com dica (tooltip) recebem os eventos
+     * do mouse no lugar do painel, então também precisam do ouvinte; as pílulas têm o clique delas.
+     */
+    private static void draggable(Component c, MouseAdapter mover) {
+        if (c instanceof Pill) return;
+        c.addMouseListener(mover);
+        c.addMouseMotionListener(mover);
+        if (c instanceof Container container) {
+            for (Component child : container.getComponents()) draggable(child, mover);
         }
+    }
+
+    /** +1 aumenta, -1 diminui, 0 volta ao tamanho padrão; o tamanho fica salvo. */
+    private void zoom(int step) {
+        int size = step == 0 ? DiffView.DEFAULT_FONT : diffView.fontSize() + step;
+        diffView.setFontSize(size);
+        PREFS.putInt(FONT_KEY, diffView.fontSize());
+    }
+
+    private void key(int code, int modifiers, Runnable action) {
+        dialog.getRootPane().registerKeyboardAction(e -> action.run(),
+                KeyStroke.getKeyStroke(code, modifiers), JComponent.WHEN_IN_FOCUSED_WINDOW);
+    }
+
+    private void setHeader(String name, String where, String badgeText, Color badgeColor, String statsHtml) {
+        title.setText(name);
+        title.setToolTipText(fileList.getSelectedValue());
+        folder.setText(where);
+        badge.setVisible(badgeText != null);
+        if (badgeText != null) {
+            badge.setText(badgeText);
+            badge.setFill(badgeColor);
+        }
+        stats.setText(statsHtml.isEmpty() ? "" : "<html>" + statsHtml + "</html>");
+    }
+
+    private void showMessage(String text) {
+        message.setText("<html><div style='text-align:center'>" + escape(text) + "</div></html>");
+        ((CardLayout) body.getLayout()).show(body, "message");
+    }
+
+    private static String statsHtml(int added, int removed) {
+        return "<font color='" + hex(GREEN) + "'>+" + added + "</font>&nbsp;&nbsp;<font color='"
+                + hex(RED) + "'>−" + removed + "</font>";
+    }
+
+    private static JPanel row(JComponent... items) {
+        JPanel p = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 0));
+        p.setOpaque(false);
+        for (JComponent c : items) p.add(c);
+        // FlowLayout põe uma margem à esquerda: compensa para alinhar com a linha de baixo
+        p.setBorder(new EmptyBorder(0, -10, 0, 0));
+        return p;
+    }
+
+    private static JScrollPane scroll(JComponent view, Color bg) {
+        JScrollPane s = new JScrollPane(view);
+        s.setBorder(null);
+        s.getViewport().setBackground(bg);
+        s.getVerticalScrollBar().setUnitIncrement(16);
+        ThinScrollBar.apply(s);
+        return s;
+    }
+
+    private static String hex(Color c) {
+        return String.format("#%02X%02X%02X", c.getRed(), c.getGreen(), c.getBlue());
+    }
+
+    private static String escape(String text) {
+        return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
     }
 
     private static String shorten(String text, int max) {
@@ -222,26 +489,49 @@ public final class DiffWindow {
         return oneLine.length() <= max ? oneLine : oneLine.substring(0, max - 1) + "…";
     }
 
-    /** Mostra o caminho relativo ao projeto; o caminho completo fica na dica. */
-    private static final class FileRenderer extends DefaultListCellRenderer {
-        private final String root;
+    /** Uma linha da lista: nome em negrito, pasta embaixo, +N −M à direita, barra terracota se escolhida. */
+    private final class FileCell extends JPanel implements ListCellRenderer<String> {
+        private final JLabel name = new JLabel();
+        private final JLabel dir = new JLabel();
+        private final JLabel count = new JLabel();
 
-        FileRenderer(String root) {
-            this.root = root;
+        FileCell() {
+            super(new BorderLayout(8, 0));
+            name.setFont(name.getFont().deriveFont(Font.BOLD, 13f));
+            dir.setFont(dir.getFont().deriveFont(Font.PLAIN, 11.5f));
+            dir.setForeground(MUTED);
+            count.setFont(count.getFont().deriveFont(Font.BOLD, 11.5f));
+            JPanel texts = new JPanel(new GridLayout(2, 1, 0, 1));
+            texts.setOpaque(false);
+            texts.add(name);
+            texts.add(dir);
+            add(texts, BorderLayout.CENTER);
+            add(count, BorderLayout.EAST);
         }
 
         @Override
-        public Component getListCellRendererComponent(JList<?> list, Object value, int index,
+        public Component getListCellRendererComponent(JList<? extends String> list, String path, int index,
                                                       boolean selected, boolean focused) {
-            super.getListCellRendererComponent(list, value, index, selected, focused);
-            String path = (String) value;
-            setText(GitDiff.displayName(path, root));
-            setToolTipText(path);
-            setBorder(new EmptyBorder(2, 6, 2, 6));
-            if (!selected) {
-                setBackground(SIDE);
-                setForeground(TEXT);
+            String relative = GitDiff.displayName(path, root);
+            int slash = relative.lastIndexOf('/');
+            name.setText(slash >= 0 ? relative.substring(slash + 1) : relative);
+            dir.setText(slash >= 0 ? relative.substring(0, slash) : " ");
+            name.setForeground(selected ? Color.WHITE : TEXT);
+            Entry e = entries.get(path);
+            if (e == null) {
+                count.setText("");
+            } else if (e.result().kind() == GitDiff.Kind.NOT_IN_REPO) {
+                count.setText("<html><font color='" + hex(MUTED) + "'>fora do git</font></html>");
+            } else if (e.parsed() != null) {
+                count.setText("<html>" + statsHtml(e.parsed().added(), e.parsed().removed()) + "</html>");
+            } else {
+                count.setText("<html><font color='" + hex(MUTED) + "'>—</font></html>");
             }
+            setBackground(selected ? SIDE_SELECTED : SIDE);
+            setBorder(new CompoundBorder(
+                    new MatteBorder(0, 3, 0, 0, selected ? ACCENT : SIDE),
+                    new EmptyBorder(7, 11, 7, 12)));
+            setToolTipText(path);
             return this;
         }
     }

@@ -23,6 +23,13 @@
             <version>2.18.2</version>
         </dependency>
 
+        <!-- Cores por linguagem no diff: só o tokenizador (separa palavra-chave, texto, comentário). Licença BSD -->
+        <dependency>
+            <groupId>com.fifesoft</groupId>
+            <artifactId>rsyntaxtextarea</artifactId>
+            <version>3.6.3</version>
+        </dependency>
+
         <dependency>
             <groupId>org.junit.jupiter</groupId>
             <artifactId>junit-jupiter</artifactId>

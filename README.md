@@ -27,7 +27,7 @@ Com várias sessões abertas, ela mostra a mais urgente: **esperando > trabalhan
 
 - **Clique** na chaleira: abre um painel com todas as sessões (o primeiro pedido, a pasta, o estado e há quanto tempo mudou).
 - **Clique numa sessão do painel**: traz para a frente a janela do IntelliJ ou do VS Code onde ela roda. Se a sessão for do painel de chat da extensão do VS Code, vai direto para a aba dela.
-- **Arquivos editados**: embaixo de cada sessão que mexeu em arquivos aparece "✎ … · ver diff". O clique abre uma janela com esses arquivos e o diff de cada um desde o último commit (precisa do `git`).
+- **Arquivos editados**: embaixo de cada sessão que mexeu em arquivos aparece "✎ … · ver diff". O clique abre, junto da chaleira, os arquivos e o diff de cada um desde o último commit, com cores por linguagem (precisa do `git`; fora de um repositório, mostra o arquivo inteiro).
 - **Arraste** com o mouse para qualquer lugar da tela, ou para outro monitor, se você usa mais de um. Ela lembra onde ficou e volta para lá na próxima vez. Se esse monitor for desconectado, ela reaparece na tela principal.
 - **Clique direito**: menu com "Sempre por cima", "Som ao terminar", tamanho, uma demonstração dos estados, esconder e encerrar.
 
@@ -122,4 +122,4 @@ As decisões, os testes feitos e as pendências ficam em [`docs/desenvolvimento.
 
 ## Licença
 
-[MIT](LICENSE) © 2026 [LuízFernandoDev](https://github.com/xXLuizXx). Você pode usar, modificar e redistribuir à vontade, desde que mantenha o aviso de copyright.
+[MIT](LICENSE) © 2026 [LuízFernandoDev](https://github.com/xXLuizXx). Você pode usar, modificar e redistribuir à vontade, desde que mantenha o aviso de copyright. As bibliotecas embutidas no app (RSyntaxTextArea e Jackson) têm os avisos delas em [`THIRD-PARTY-NOTICES.txt`](THIRD-PARTY-NOTICES.txt).

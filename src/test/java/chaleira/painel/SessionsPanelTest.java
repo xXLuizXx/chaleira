@@ -19,26 +19,17 @@ class SessionsPanelTest {
 
     @Test
     void semArquivosEditadosNaoTemLinha() {
-        assertNull(SessionsPanel.filesHtml(comArquivos(List.of())));
+        assertNull(SessionsPanel.filesSummary(comArquivos(List.of())));
     }
 
     @Test
     void mostraOsDoisMaisRecentesPrimeiroEContaOResto() {
-        String html = SessionsPanel.filesHtml(comArquivos(List.of(
-                "/home/x/meu-projeto/a.txt", "/home/x/meu-projeto/src/B.java", "/home/x/meu-projeto/c.md")));
-        assertTrue(html.contains("c.md, B.java e mais 1"), html);
+        assertEquals("c.md, B.java e mais 1", SessionsPanel.filesSummary(comArquivos(List.of(
+                "/home/x/meu-projeto/a.txt", "/home/x/meu-projeto/src/B.java", "/home/x/meu-projeto/c.md"))));
     }
 
     @Test
     void umArquivoSoSemContagem() {
-        String html = SessionsPanel.filesHtml(comArquivos(List.of("/home/x/meu-projeto/a.txt")));
-        assertTrue(html.contains("✎ a.txt · ver diff"), html);
-        assertFalse(html.contains("e mais"), html);
-    }
-
-    @Test
-    void nomeComCaracteresDeHtmlEEscapado() {
-        String html = SessionsPanel.filesHtml(comArquivos(List.of("/home/x/meu-projeto/<b>.txt")));
-        assertTrue(html.contains("&lt;b&gt;.txt"), html);
+        assertEquals("a.txt", SessionsPanel.filesSummary(comArquivos(List.of("/home/x/meu-projeto/a.txt"))));
     }
 }

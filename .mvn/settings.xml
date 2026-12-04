@@ -2,6 +2,8 @@
 <!--
   Settings do Maven só para a Chaleira: usa o Maven Central puro, ignorando o
   ~/.m2/settings.xml de quem compila (mirrors corporativos etc.).
-  Uso: mvn -s .mvn/settings.xml ...  O construir.sh já passa esse -s.
+  O .mvn/maven.config faz o mvn do terminal e o IntelliJ usarem este arquivo sozinhos
+  (no IntelliJ: opção "Use settings from .mvn/maven.config", ligada por padrão).
+  O -s .mvn/settings.xml do construir.sh e do README continua valendo.
 -->
 <settings xmlns="http://maven.apache.org/SETTINGS/1.2.0"/>
