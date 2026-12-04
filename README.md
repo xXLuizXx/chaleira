@@ -10,9 +10,7 @@ Ela fica sempre por cima das outras janelas, e você arrasta com o mouse para qu
 
 Para Linux com GNOME. Projeto independente, sem ligação com a Anthropic.
 
-<p align="center"><img src="docs/imagens/chaleira.png" alt="A Chaleira no estado Pronto" width="110"></p>
-
-<!-- TODO: GIF da chaleira trabalhando e apitando, e um print do painel com sessões de teste -->
+<p align="center"><img src="docs/imagens/chaleira-animada.png" alt="A Chaleira soltando vapor enquanto o agente trabalha e depois apitando, com um selo verde, quando ele termina" width="138"></p>
 
 ## O que ela mostra
 
@@ -27,9 +25,24 @@ Com várias sessões abertas, ela mostra a mais urgente: **esperando > trabalhan
 
 - **Clique** na chaleira: abre um painel com todas as sessões (o primeiro pedido, a pasta, o estado e há quanto tempo mudou).
 - **Clique numa sessão do painel**: traz para a frente a janela do IntelliJ ou do VS Code onde ela roda. Se a sessão for do painel de chat da extensão do VS Code, vai direto para a aba dela.
-- **Arquivos editados**: embaixo de cada sessão que mexeu em arquivos aparece "✎ … · ver diff". O clique abre, junto da chaleira, os arquivos e o diff de cada um desde o último commit, com cores por linguagem (precisa do `git`; fora de um repositório, mostra o arquivo inteiro).
+- **± Ver diff**: embaixo de cada sessão que mexeu em arquivos. Abre o que ela mudou (veja abaixo).
 - **Arraste** com o mouse para qualquer lugar da tela, ou para outro monitor, se você usa mais de um. Ela lembra onde ficou e volta para lá na próxima vez. Se esse monitor for desconectado, ela reaparece na tela principal.
 - **Clique direito**: menu com "Sempre por cima", "Som ao terminar", tamanho, uma demonstração dos estados, esconder e encerrar.
+
+<p align="center"><img src="docs/imagens/painel.png" alt="Painel da Chaleira com três sessões: uma esperando você, uma trabalhando e uma que terminou, com o botão Ver diff" width="366"></p>
+
+## Ver o que a sessão mudou
+
+Clique em **± Ver diff** no painel. Junto da chaleira, abre a lista dos arquivos que a sessão editou e o diff de cada um desde o último commit:
+
+- cores por linguagem (Java, Python, JavaScript, JSON, shell, XML, YAML, Markdown e muitas outras), numeração das linhas e contagem `+N −M`;
+- arquivos já commitados não aparecem; anotações `.md` ficam recolhidas no fim da lista (clique em "▸ .md" para ver);
+- texto maior ou menor com A− e A+ (ou Ctrl + roda do mouse); a janela arrasta pelo cabeçalho e maximiza no ⤢;
+- um arquivo fora de um repositório git aparece inteiro.
+
+Precisa do `git`. Fecha no ✕, com Esc ou clicando fora.
+
+<p align="center"><img src="docs/imagens/diff.png" alt="Janela de diff da Chaleira mostrando as mudanças num arquivo Java, com cores por linguagem, numeração das linhas e a lista de arquivos editados ao lado" width="800"></p>
 
 ## Requisitos
 
