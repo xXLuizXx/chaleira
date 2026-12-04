@@ -14,7 +14,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class DetectorDeTerminoTest {
 
     static SessionInfo s(String id, PetState state) {
-        return new SessionInfo(id, state, "meu-projeto", null, null, Instant.EPOCH, null, null, null, false);
+        return new SessionInfo(id, state, "meu-projeto", null, null, Instant.EPOCH, null, null, null, false, List.of());
     }
 
     @Test

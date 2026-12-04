@@ -1,5 +1,7 @@
 package chaleira.painel;
 
+import chaleira.diff.DiffWindow;
+import chaleira.diff.GitDiff;
 import chaleira.ide.IdeLauncher;
 import chaleira.sessao.PetState;
 import chaleira.sessao.SessionInfo;
@@ -22,7 +24,8 @@ import java.util.List;
  * Painel que abre ao clicar no mascote: uma linha por sessão, a mais urgente primeiro,
  * com o projeto, o estado, há quanto tempo mudou e o último pedido.
  *
- * <p>Clicar numa linha leva até a janela do IDE da sessão ({@link IdeLauncher}).
+ * <p>Clicar numa linha leva até a janela do IDE da sessão ({@link IdeLauncher}). Se a sessão
+ * editou arquivos, uma linha embaixo lista os arquivos e abre o diff deles ({@link DiffWindow}).
  * Fecha com outro clique no mascote ou quando perde o foco.
  * É aqui que vai entrar, no futuro, a caixa para responder a um agente.
  */
@@ -113,7 +116,9 @@ public class SessionsPanel {
 
         StringBuilder key = new StringBuilder();
         List<String> rows = sorted.stream().map(this::rowHtml).toList();
+        List<String> fileRows = sorted.stream().map(SessionsPanel::filesHtml).toList();
         rows.forEach(key::append);
+        fileRows.forEach(key::append);
         key.append(notice);
         if (key.toString().equals(shownKey) && window.isVisible()) return;
         shownKey = key.toString();
@@ -144,6 +149,9 @@ public class SessionsPanel {
                 });
             }
             list.add(row);
+            if (fileRows.get(i) != null) {
+                list.add(filesRow(s, fileRows.get(i)));
+            }
         }
         window.pack();
         place();
@@ -198,6 +206,43 @@ public class SessionsPanel {
                     .append(escape(shorten(last, 70))).append("</font>");
         }
         return html.append("</div></html>").toString();
+    }
+
+    /** Linha "✎ arquivos editados" embaixo da sessão: abre a janela de diff no mais recente. */
+    private JLabel filesRow(SessionInfo s, String html) {
+        JLabel files = label(html, null);
+        files.setBorder(new EmptyBorder(0, 17, 4, 0));   // alinha com o texto da linha, depois da bolinha
+        files.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        files.setToolTipText("Ver o diff dos arquivos que a sessão editou");
+        files.addMouseListener(new MouseAdapter() {
+            @Override
+            public void mouseClicked(MouseEvent e) {
+                if (!SwingUtilities.isLeftMouseButton(e)) return;
+                hide();
+                List<String> edited = s.editedFiles();
+                Window owner = window.getOwner();
+                DiffWindow.open(s, edited.get(edited.size() - 1),
+                        owner != null ? owner.getIconImages() : List.of());
+            }
+        });
+        return files;
+    }
+
+    /** O texto da linha de arquivos, ou null se a sessão não editou nada. */
+    static String filesHtml(SessionInfo s) {
+        List<String> edited = s.editedFiles();
+        if (edited.isEmpty()) return null;
+        // Os mais recentes primeiro (no arquivo de estado eles ficam no fim)
+        StringBuilder names = new StringBuilder();
+        int shown = 0;
+        for (int i = edited.size() - 1; i >= 0 && shown < 2; i--, shown++) {
+            if (shown > 0) names.append(", ");
+            names.append(GitDiff.displayName(edited.get(i), null));   // só o nome, para caber
+        }
+        int rest = edited.size() - shown;
+        String text = "✎ " + shorten(names.toString(), 50) + (rest > 0 ? " e mais " + rest : "") + " · ver diff ›";
+        return "<html><div style='width:" + (TEXT_WIDTH - 17) + "px'><font color='" + hex(MUTED) + "'>"
+                + escape(text) + "</font></div></html>";
     }
 
     private static JLabel label(String html, Icon icon) {

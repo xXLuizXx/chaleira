@@ -9,6 +9,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.util.List;
 import java.util.regex.Pattern;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -55,7 +56,7 @@ class IdeLauncherTest {
     }
 
     static SessionInfo sessao(String ide, String cwd, String rootPath) {
-        return new SessionInfo("s1", PetState.WORKING, null, null, null, Instant.now(), cwd, ide, rootPath, false);
+        return new SessionInfo("s1", PetState.WORKING, null, null, null, Instant.now(), cwd, ide, rootPath, false, List.of());
     }
 
     @Test

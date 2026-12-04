@@ -27,6 +27,7 @@ Com várias sessões abertas, ela mostra a mais urgente: **esperando > trabalhan
 
 - **Clique** na chaleira: abre um painel com todas as sessões (o primeiro pedido, a pasta, o estado e há quanto tempo mudou).
 - **Clique numa sessão do painel**: traz para a frente a janela do IntelliJ ou do VS Code onde ela roda. Se a sessão for do painel de chat da extensão do VS Code, vai direto para a aba dela.
+- **Arquivos editados**: embaixo de cada sessão que mexeu em arquivos aparece "✎ … · ver diff". O clique abre uma janela com esses arquivos e o diff de cada um desde o último commit (precisa do `git`).
 - **Arraste** com o mouse para qualquer lugar da tela, ou para outro monitor, se você usa mais de um. Ela lembra onde ficou e volta para lá na próxima vez. Se esse monitor for desconectado, ela reaparece na tela principal.
 - **Clique direito**: menu com "Sempre por cima", "Som ao terminar", tamanho, uma demonstração dos estados, esconder e encerrar.
 
@@ -74,7 +75,7 @@ hooks/chaleira.py  ──grava──▶  ~/.claude/chaleira-state/<session_id>  
                                      Chaleira
 ```
 
-Tudo fica no seu computador. O arquivo de cada sessão guarda o estado, a pasta, o IDE e o primeiro e o último pedido, para mostrar no painel. Ele também guarda o número do processo do Claude Code, para a Chaleira saber se a sessão ainda existe. O arquivo é apagado quando a sessão termina.
+Tudo fica no seu computador. O arquivo de cada sessão guarda o estado, a pasta, o IDE, o primeiro e o último pedido e a lista dos arquivos que ela editou, para mostrar no painel. Ele também guarda o número do processo do Claude Code, para a Chaleira saber se a sessão ainda existe. O arquivo é apagado quando a sessão termina.
 
 **Por que uma extensão do GNOME?** No Wayland, um programa não pode trazer para a frente a janela de outro. Só código dentro do próprio GNOME pode. A extensão faz só isso.
 

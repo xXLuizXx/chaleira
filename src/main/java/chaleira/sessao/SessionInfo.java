@@ -1,6 +1,7 @@
 package chaleira.sessao;
 
 import java.time.Instant;
+import java.util.List;
 
 /**
  * Uma sessão do Claude Code, montada a partir de um arquivo de ~/.claude/chaleira-state/.
@@ -17,6 +18,8 @@ import java.time.Instant;
  *                    quando o Claude dá "cd"); pode ser null (arquivo antigo)
  * @param chatActive  campo "chat": true se a sessão roda no painel de chat da extensão do VS Code,
  *                    false no terminal ou quando o campo falta
+ * @param editedFiles campo "files": caminhos absolutos dos arquivos que a sessão editou, o mais
+ *                    recente por último; lista vazia quando o campo falta (nunca null)
  */
 public record SessionInfo(
         String sessionId,
@@ -28,5 +31,10 @@ public record SessionInfo(
         String cwd,
         String ide,
         String rootPath,
-        boolean chatActive) {
+        boolean chatActive,
+        List<String> editedFiles) {
+
+    public SessionInfo {
+        editedFiles = editedFiles == null ? List.of() : List.copyOf(editedFiles);
+    }
 }
