@@ -64,8 +64,13 @@ public final class DiffWindow {
 
     private final JDialog dialog;
     private final JLabel subject = new JLabel(" ");
-    private final DefaultListModel<String> files = new DefaultListModel<>();
-    private final JList<String> fileList = new JList<>(files);
+    /** Itens da lista: o caminho de um arquivo (String) ou a linha de um grupo recolhível ({@link Group}). */
+    private final DefaultListModel<Object> files = new DefaultListModel<>();
+    private final JList<Object> fileList = new JList<>(files);
+
+    /** Linha "▸ .md (3)" da lista: agrupa arquivos que geralmente não vão para o repositório. */
+    record Group(String label, int count, boolean expanded) {
+    }
     private final Map<String, Entry> entries = new HashMap<>();
     private final DiffView diffView = new DiffView(PREFS.getInt(FONT_KEY, DiffView.DEFAULT_FONT));
     private final JLabel message = new JLabel();
@@ -78,6 +83,19 @@ public final class DiffWindow {
     private Rectangle restoreBounds;
     private final JLabel stats = new JLabel();
     private String root;
+    /** Todos os arquivos que a sessão editou (o mais recente primeiro); a lista mostra só os com mudança. */
+    private List<String> allFiles = List.of();
+    /** O arquivo a escolher quando a carga terminar (o pedido ao abrir, ou o escolhido antes do Atualizar). */
+    private String wanted;
+    private boolean loading;
+    /** Os arquivos com mudança, na ordem da lista (sem os grupos). */
+    private List<String> shown = List.of();
+    /** O grupo dos .md está aberto? Começa fechado a cada sessão aberta. */
+    private boolean groupExpanded;
+    /** O arquivo mostrado agora, para voltar a ele depois de abrir ou fechar o grupo. */
+    private String currentFile;
+    /** Remontando a lista: a seleção muda sozinha e não deve abrir/fechar o grupo. */
+    private boolean rebuilding;
     /** Conta as cargas: a resposta de um git antigo não sobrescreve a de um Atualizar mais novo. */
     private int loadId;
 
@@ -118,9 +136,15 @@ public final class DiffWindow {
         // ---- lista de arquivos ----
         fileList.setBackground(SIDE);
         fileList.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
-        fileList.setCellRenderer(new FileCell());
+        fileList.setCellRenderer(new ListCell());
         fileList.addListSelectionListener(e -> {
-            if (!e.getValueIsAdjusting()) showSelected();
+            if (e.getValueIsAdjusting() || rebuilding) return;
+            if (fileList.getSelectedValue() instanceof Group) {
+                groupExpanded = !groupExpanded;   // clicar no grupo abre ou fecha
+                rebuildList(currentFile);
+            } else {
+                showSelected();
+            }
         });
         JLabel sideTitle = new JLabel("ARQUIVOS EDITADOS");
         sideTitle.setForeground(MUTED);
@@ -239,13 +263,12 @@ public final class DiffWindow {
         subject.setText(shorten(about, 34));
         subject.setToolTipText(about);
 
-        files.clear();
-        List<String> edited = s.editedFiles();
-        for (int i = edited.size() - 1; i >= 0; i--) {   // o mais recente no topo
-            files.addElement(edited.get(i));
-        }
-        int index = file != null ? files.indexOf(file) : -1;
-        fileList.setSelectedIndex(Math.max(index, 0));
+        files.clear();   // antes do wanted: limpar a lista não deve trocar o arquivo pedido
+        List<String> edited = new java.util.ArrayList<>(s.editedFiles());
+        java.util.Collections.reverse(edited);   // o mais recente no topo
+        allFiles = List.copyOf(edited);
+        wanted = file;
+        groupExpanded = false;
         load();
 
         // Ocupa boa parte da tela do mascote, sem passar dela
@@ -260,12 +283,20 @@ public final class DiffWindow {
         fileList.requestFocusInWindow();
     }
 
-    /** Roda o git para todos os arquivos da lista, fora da thread do Swing. */
+    /**
+     * Roda o git para todos os arquivos editados, fora da thread do Swing, e depois mostra na lista
+     * só os que têm mudança: os já commitados não têm diff para mostrar.
+     */
     private void load() {
         int id = ++loadId;
-        List<String> paths = java.util.Collections.list(files.elements());
+        if (selectedFile() != null) wanted = selectedFile();   // Atualizar mantém o arquivo escolhido
+        List<String> paths = allFiles;
+        loading = true;
+        shown = List.of();
         entries.clear();
-        fileList.repaint();
+        rebuilding = true;
+        files.clear();
+        rebuilding = false;
         showSelected();
         new SwingWorker<Map<String, Entry>, Void>() {
             @Override
@@ -291,17 +322,85 @@ public final class DiffWindow {
                 } catch (Exception e) {
                     message.setText("Erro ao calcular o diff: " + e.getMessage());
                 }
-                fileList.repaint();
-                showSelected();
+                loading = false;
+                shown = pending(paths, path -> {
+                    Entry e = entries.get(path);
+                    return e != null ? e.result().kind() : null;
+                });
+                // Só há .md: abre o grupo, senão a lista pareceria vazia
+                if (shown.stream().allMatch(DiffWindow::grouped)) groupExpanded = true;
+                rebuildList(wanted);
             }
         }.execute();
     }
 
+    /** O arquivo escolhido na lista, ou null (nada escolhido, ou a linha de um grupo). */
+    private String selectedFile() {
+        return fileList.getSelectedValue() instanceof String path ? path : null;
+    }
+
+    /**
+     * Remonta a lista com os arquivos com mudança e o grupo dos .md (aberto ou fechado) e escolhe
+     * {@code select}; se ele não estiver visível (ex.: um .md com o grupo fechado), o primeiro arquivo.
+     */
+    private void rebuildList(String select) {
+        rebuilding = true;
+        files.clear();
+        List<Object> items = listItems(shown, groupExpanded);
+        items.forEach(files::addElement);
+        int index = select != null ? items.indexOf(select) : -1;
+        if (index < 0) {
+            for (int i = 0; i < items.size() && index < 0; i++) if (items.get(i) instanceof String) index = i;
+        }
+        if (index >= 0) fileList.setSelectedIndex(index);
+        rebuilding = false;
+        showSelected();
+    }
+
+    /** Arquivos que vão para o grupo recolhível: os .md, geralmente anotações fora do repositório. */
+    static boolean grouped(String path) {
+        String lower = path.toLowerCase(java.util.Locale.ROOT);
+        return lower.endsWith(".md") || lower.endsWith(".markdown");
+    }
+
+    /**
+     * Os itens da lista: primeiro os arquivos comuns, na ordem de {@code files}; depois, se houver
+     * .md, a linha do grupo e, com ele aberto, os .md.
+     */
+    static List<Object> listItems(List<String> files, boolean expanded) {
+        List<Object> items = new java.util.ArrayList<>();
+        List<String> group = new java.util.ArrayList<>();
+        for (String f : files) {
+            if (grouped(f)) group.add(f);
+            else items.add(f);
+        }
+        if (!group.isEmpty()) {
+            items.add(new Group(".md", group.size(), expanded));
+            if (expanded) items.addAll(group);
+        }
+        return items;
+    }
+
     private void showSelected() {
-        String file = fileList.getSelectedValue();
+        String file = selectedFile();
+        if (file != null) currentFile = file;
+        if (file == null && !loading && !shown.isEmpty()) {
+            // Só o grupo fechado na lista (ou a linha dele escolhida): convida a abrir
+            setHeader("Arquivos .md recolhidos", " ", null, null, "");
+            showMessage("Clique em “▸ .md” na lista para ver os arquivos de anotação.");
+            return;
+        }
         if (file == null) {
-            setHeader("Nenhum arquivo editado", " ", null, null, "");
-            showMessage("Esta sessão ainda não editou arquivos.");
+            if (loading) {
+                setHeader("Arquivos editados", " ", null, null, "");
+                showMessage("Rodando git diff…");
+            } else if (allFiles.isEmpty()) {
+                setHeader("Nenhum arquivo editado", " ", null, null, "");
+                showMessage("Esta sessão ainda não editou arquivos.");
+            } else {
+                setHeader("Nada pendente", " ", null, null, "");
+                showMessage("Tudo o que esta sessão editou já foi commitado: não há mudanças para mostrar.");
+            }
             return;
         }
         String name = Path.of(file).getFileName().toString();
@@ -347,6 +446,14 @@ public final class DiffWindow {
                 showMessage(r.text());
             }
         }
+    }
+
+    /**
+     * Os arquivos que entram na lista: tira os sem mudanças desde o último commit (NO_CHANGES).
+     * Os que o git não respondeu (null) ficam, para não sumirem por engano.
+     */
+    static List<String> pending(List<String> paths, java.util.function.Function<String, GitDiff.Kind> kind) {
+        return paths.stream().filter(p -> kind.apply(p) != GitDiff.Kind.NO_CHANGES).toList();
     }
 
     /** Maximiza na tela onde a janela está (menos as barras do sistema) ou volta ao tamanho de antes. */
@@ -438,7 +545,7 @@ public final class DiffWindow {
 
     private void setHeader(String name, String where, String badgeText, Color badgeColor, String statsHtml) {
         title.setText(name);
-        title.setToolTipText(fileList.getSelectedValue());
+        title.setToolTipText(selectedFile());
         folder.setText(where);
         badge.setVisible(badgeText != null);
         if (badgeText != null) {
@@ -489,8 +596,34 @@ public final class DiffWindow {
         return oneLine.length() <= max ? oneLine : oneLine.substring(0, max - 1) + "…";
     }
 
+    /** Escolhe o desenho de cada item: arquivo ou linha de grupo. */
+    private final class ListCell implements ListCellRenderer<Object> {
+        private final FileCell file = new FileCell();
+        private final JLabel group = new JLabel();
+
+        ListCell() {
+            group.setOpaque(true);
+            group.setBackground(SIDE);
+            group.setForeground(MUTED);
+            group.setFont(group.getFont().deriveFont(Font.BOLD, 12f));
+            group.setBorder(new CompoundBorder(new MatteBorder(1, 0, 0, 0, LINE), new EmptyBorder(9, 14, 9, 12)));
+        }
+
+        @Override
+        public Component getListCellRendererComponent(JList<?> list, Object value, int index,
+                                                      boolean selected, boolean focused) {
+            if (value instanceof Group g) {
+                group.setText((g.expanded() ? "▾  " : "▸  ") + g.label() + "  (" + g.count() + ")");
+                group.setToolTipText(g.expanded() ? "Recolher os arquivos " + g.label()
+                        : "Mostrar os arquivos " + g.label() + " (anotações que geralmente não vão para o repositório)");
+                return group;
+            }
+            return file.render((String) value, selected);
+        }
+    }
+
     /** Uma linha da lista: nome em negrito, pasta embaixo, +N −M à direita, barra terracota se escolhida. */
-    private final class FileCell extends JPanel implements ListCellRenderer<String> {
+    private final class FileCell extends JPanel {
         private final JLabel name = new JLabel();
         private final JLabel dir = new JLabel();
         private final JLabel count = new JLabel();
@@ -509,9 +642,7 @@ public final class DiffWindow {
             add(count, BorderLayout.EAST);
         }
 
-        @Override
-        public Component getListCellRendererComponent(JList<? extends String> list, String path, int index,
-                                                      boolean selected, boolean focused) {
+        Component render(String path, boolean selected) {
             String relative = GitDiff.displayName(path, root);
             int slash = relative.lastIndexOf('/');
             name.setText(slash >= 0 ? relative.substring(slash + 1) : relative);
