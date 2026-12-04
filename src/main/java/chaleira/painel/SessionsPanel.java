@@ -253,7 +253,8 @@ public class SessionsPanel {
             names.append(GitDiff.displayName(edited.get(i), null));   // só o nome, para caber
         }
         int rest = edited.size() - shown;
-        return shorten(names.toString(), 34) + (rest > 0 ? " e mais " + rest : "");
+        // 26 caracteres: com a pílula ao lado, mais que isso passava da largura do painel e cortava o fim
+        return shorten(names.toString(), 26) + (rest > 0 ? " e mais " + rest : "");
     }
 
     private static JLabel label(String html, Icon icon) {
