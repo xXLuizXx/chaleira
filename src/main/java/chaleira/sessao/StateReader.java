@@ -112,6 +112,7 @@ public class StateReader {
                     String ide = json.path("ide").asText(null);
                     String rootPath = json.path("project_dir").asText(null);
                     boolean chatActive = json.path("chat").asBoolean();
+                    List<String> editedFiles = textList(json.path("files"));
 
                     // Passo 5: montar a sessão
                     sessions.add(new SessionInfo(
@@ -124,7 +125,8 @@ public class StateReader {
                             cwd,
                             ide,
                             rootPath,
-                            chatActive));
+                            chatActive,
+                            editedFiles));
                 } catch (IOException e) {
                     // JSON inválido, ou o arquivo sumiu entre listar e ler (SessionEnd): ignora
                 }
@@ -133,6 +135,23 @@ public class StateReader {
             return List.of();
         }
         return sessions;
+    }
+
+    /**
+     * Os textos de uma lista JSON; ignora o que não for texto. Campo ausente ou que não seja
+     * lista → lista vazia (arquivos de hooks antigos não têm "files").
+     */
+    static List<String> textList(JsonNode node) {
+        if (!node.isArray()) {
+            return List.of();
+        }
+        List<String> texts = new ArrayList<>();
+        for (JsonNode item : node) {
+            if (item.isTextual()) {
+                texts.add(item.asText());
+            }
+        }
+        return texts;
     }
 
     /**

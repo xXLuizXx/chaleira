@@ -1,9 +1,13 @@
 package chaleira.painel;
 
+import chaleira.diff.DiffWindow;
+import chaleira.diff.GitDiff;
 import chaleira.ide.IdeLauncher;
 import chaleira.sessao.PetState;
 import chaleira.sessao.SessionInfo;
 import chaleira.sessao.StateReader;
+import chaleira.ui.Pill;
+import chaleira.ui.Popups;
 
 import javax.swing.*;
 import javax.swing.border.EmptyBorder;
@@ -22,7 +26,8 @@ import java.util.List;
  * Painel que abre ao clicar no mascote: uma linha por sessão, a mais urgente primeiro,
  * com o projeto, o estado, há quanto tempo mudou e o último pedido.
  *
- * <p>Clicar numa linha leva até a janela do IDE da sessão ({@link IdeLauncher}).
+ * <p>Clicar numa linha leva até a janela do IDE da sessão ({@link IdeLauncher}). Se a sessão
+ * editou arquivos, uma linha embaixo lista os arquivos e abre o diff deles ({@link DiffWindow}).
  * Fecha com outro clique no mascote ou quando perde o foco.
  * É aqui que vai entrar, no futuro, a caixa para responder a um agente.
  */
@@ -31,6 +36,7 @@ public class SessionsPanel {
     private static final Color BG = new Color(0x2A, 0x24, 0x21);
     private static final Color TEXT = new Color(0xF3, 0xEC, 0xE7);
     private static final Color MUTED = new Color(0xB5, 0xA9, 0xA1);
+    private static final Color ACCENT = new Color(0xD9, 0x77, 0x57);
     private static final int TEXT_WIDTH = 250;
     private static final int GAP = 8;
 
@@ -113,7 +119,9 @@ public class SessionsPanel {
 
         StringBuilder key = new StringBuilder();
         List<String> rows = sorted.stream().map(this::rowHtml).toList();
+        List<String> fileRows = sorted.stream().map(SessionsPanel::filesSummary).toList();
         rows.forEach(key::append);
+        fileRows.forEach(key::append);
         key.append(notice);
         if (key.toString().equals(shownKey) && window.isVisible()) return;
         shownKey = key.toString();
@@ -144,6 +152,9 @@ public class SessionsPanel {
                 });
             }
             list.add(row);
+            if (fileRows.get(i) != null) {
+                list.add(filesRow(s, fileRows.get(i)));
+            }
         }
         window.pack();
         place();
@@ -200,6 +211,51 @@ public class SessionsPanel {
         return html.append("</div></html>").toString();
     }
 
+    /** Linha embaixo da sessão: pílula "Ver diff" e os nomes dos arquivos; abre a janela de diff. */
+    private JPanel filesRow(SessionInfo s, String summary) {
+        Runnable open = () -> {
+            hide();
+            List<String> edited = s.editedFiles();
+            DiffWindow.open(s, edited.get(edited.size() - 1), window.getOwner(), anchor);
+        };
+        Pill pill = new Pill("± Ver diff", ACCENT, Color.WHITE).onClick(open);
+        pill.setToolTipText("Ver o diff dos arquivos que a sessão editou");
+        JLabel names = new JLabel(summary);
+        names.setForeground(MUTED);
+        names.setFont(names.getFont().deriveFont(Font.PLAIN, 11.5f));
+        names.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        names.addMouseListener(new MouseAdapter() {
+            @Override
+            public void mouseClicked(MouseEvent e) {
+                if (SwingUtilities.isLeftMouseButton(e)) open.run();
+            }
+        });
+        JPanel row = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
+        row.setOpaque(false);
+        row.add(pill);
+        row.add(Box.createHorizontalStrut(8));
+        row.add(names);
+        row.setBorder(new EmptyBorder(2, 17, 6, 0));   // alinha com o texto da linha, depois da bolinha
+        row.setAlignmentX(Component.LEFT_ALIGNMENT);
+        row.setMaximumSize(new Dimension(Integer.MAX_VALUE, row.getPreferredSize().height));
+        return row;
+    }
+
+    /** Os nomes dos arquivos editados (os dois mais recentes e a contagem do resto), ou null se nenhum. */
+    static String filesSummary(SessionInfo s) {
+        List<String> edited = s.editedFiles();
+        if (edited.isEmpty()) return null;
+        StringBuilder names = new StringBuilder();
+        int shown = 0;
+        // Os mais recentes primeiro (no arquivo de estado eles ficam no fim)
+        for (int i = edited.size() - 1; i >= 0 && shown < 2; i--, shown++) {
+            if (shown > 0) names.append(", ");
+            names.append(GitDiff.displayName(edited.get(i), null));   // só o nome, para caber
+        }
+        int rest = edited.size() - shown;
+        return shorten(names.toString(), 34) + (rest > 0 ? " e mais " + rest : "");
+    }
+
     private static JLabel label(String html, Icon icon) {
         JLabel label = new JLabel(html, icon, SwingConstants.LEFT);
         label.setForeground(TEXT);
@@ -212,23 +268,7 @@ public class SessionsPanel {
 
     /** Acima do mascote, alinhado pela direita; embaixo se não couber; sempre dentro da tela dele. */
     private void place() {
-        Rectangle screen = screenOf(anchor);
-        int w = window.getWidth(), h = window.getHeight();
-        int x = anchor.x + anchor.width - w;
-        int y = anchor.y - h - GAP;
-        if (y < screen.y) y = anchor.y + anchor.height + GAP;
-        x = Math.max(screen.x + GAP, Math.min(x, screen.x + screen.width - w - GAP));
-        y = Math.max(screen.y + GAP, Math.min(y, screen.y + screen.height - h - GAP));
-        window.setLocation(x, y);
-    }
-
-    private static Rectangle screenOf(Rectangle pet) {
-        Point center = new Point((int) pet.getCenterX(), (int) pet.getCenterY());
-        for (GraphicsDevice gd : GraphicsEnvironment.getLocalGraphicsEnvironment().getScreenDevices()) {
-            Rectangle bounds = gd.getDefaultConfiguration().getBounds();
-            if (bounds.contains(center)) return bounds;
-        }
-        return GraphicsEnvironment.getLocalGraphicsEnvironment().getMaximumWindowBounds();
+        Popups.place(window, anchor, GAP);
     }
 
     private static Color color(PetState state) {

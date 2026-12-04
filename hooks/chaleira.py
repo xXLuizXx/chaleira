@@ -9,14 +9,26 @@ Os hooks são configurados pelo instalar.sh em ~/.claude/settings.json.
 Cada sessão vira um arquivo JSON em ~/.claude/chaleira-state/<session_id>:
   {"state": "working", "first": "...", "last": "...", "cwd": "/home/x/projeto/src",
    "project_dir": "/home/x/projeto", "ide": "vscode", "chat": true,
-   "pid": 1234, "pid_start": 987654, "parent_pid": 1200}
+   "pid": 1234, "pid_start": 987654, "parent_pid": 1200,
+   "files": ["/home/x/projeto/src/App.java"]}
 """
+import contextlib
+import fcntl
 import json
 import os
 import re
 import sys
+import tempfile
 
 STATE_DIR = os.path.expanduser("~/.claude/chaleira-state")
+# Trava e arquivos temporários ficam numa subpasta: o app lê como sessão todo arquivo solto
+# em STATE_DIR, mas ignora pastas
+WORK_SUBDIR = ".escrita"
+
+# Ferramentas que editam arquivos e o campo do tool_input com o caminho (sempre absoluto)
+EDIT_TOOLS = {"Write": "file_path", "Edit": "file_path", "MultiEdit": "file_path",
+              "NotebookEdit": "notebook_path"}
+MAX_FILES = 20
 
 FACES = {
     "working": ("\033[33m", "(◕‿◕)⚙", "trabalhando..."),
@@ -53,10 +65,55 @@ def load_state(sid):
         return {"state": raw}
 
 
+def work_dir():
+    path = os.path.join(STATE_DIR, WORK_SUBDIR)
+    os.makedirs(path, exist_ok=True)
+    return path
+
+
+@contextlib.contextmanager
+def session_lock(sid):
+    """Um hook por vez lendo e regravando o arquivo da sessão.
+
+    Os hooks de um mesmo evento rodam em paralelo (ex.: duas edições seguidas disparam dois
+    PostToolUse). Sem a trava, os dois leem a mesma versão e o último a gravar apaga o que
+    o outro acrescentou.
+    """
+    lock_path = os.path.join(work_dir(), os.path.basename(state_file(sid)) + ".lock")
+    with open(lock_path, "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
 def save_state(sid, st):
-    os.makedirs(STATE_DIR, exist_ok=True)
-    with open(state_file(sid), "w") as f:
-        json.dump(st, f, ensure_ascii=False)
+    """Grava num temporário e troca de uma vez (rename): o app nunca lê um JSON pela metade."""
+    fd, tmp = tempfile.mkstemp(dir=work_dir())
+    try:
+        with os.fdopen(fd, "w") as f:
+            json.dump(st, f, ensure_ascii=False)
+        os.chmod(tmp, 0o644)  # o mkstemp cria com 600; mantém a permissão de antes
+        os.replace(tmp, state_file(sid))
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.remove(tmp)
+        raise
+
+
+def edited_file(data):
+    """O caminho do arquivo que a ferramenta editou, ou None se ela não edita arquivos."""
+    field = EDIT_TOOLS.get(data.get("tool_name"))
+    tool_input = data.get("tool_input")
+    if not field or not isinstance(tool_input, dict):
+        return None
+    path = tool_input.get(field)
+    return path if isinstance(path, str) and os.path.isabs(path) else None
+
+
+def remember_file(st, path):
+    """Põe o arquivo no fim da lista (o mais recente por último), sem repetir, até MAX_FILES."""
+    files = [f for f in st.get("files", []) if isinstance(f, str) and f != path]
+    files.append(path)
+    st["files"] = files[-MAX_FILES:]
 
 
 def strip_md(text):
@@ -178,12 +235,17 @@ def claude_process():
 def hook(state, data):
     sid = data.get("session_id", "default")
     if state == "end":
-        try:
-            os.remove(state_file(sid))
-        except OSError:
-            pass
+        for path in (state_file(sid),
+                     os.path.join(STATE_DIR, WORK_SUBDIR, os.path.basename(state_file(sid)) + ".lock")):
+            with contextlib.suppress(OSError):
+                os.remove(path)
         return
 
+    with session_lock(sid):
+        update_state(sid, state, data)
+
+
+def update_state(sid, state, data):
     st = load_state(sid)
     st["state"] = state
     if data.get("cwd"):
@@ -206,6 +268,9 @@ def hook(state, data):
         prompt = clean_prompt(prompt)
         st.setdefault("first", prompt)
         st["last"] = prompt
+    path = edited_file(data)
+    if path:
+        remember_file(st, path)
     save_state(sid, st)
 
 

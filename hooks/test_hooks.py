@@ -228,7 +228,78 @@ class HookTest(unittest.TestCase):
     def test_end_apaga_o_arquivo(self):
         chaleira.hook("working", {"session_id": "s1"})
         chaleira.hook("end", {"session_id": "s1"})
-        self.assertEqual(os.listdir(self.dir.name), [])
+        # Sobra só a subpasta de trabalho, vazia (o app ignora pastas)
+        self.assertEqual(os.listdir(self.dir.name), [chaleira.WORK_SUBDIR])
+        self.assertEqual(os.listdir(os.path.join(self.dir.name, chaleira.WORK_SUBDIR)), [])
+
+    def editou(self, ferramenta, caminho, campo="file_path", sid="s1"):
+        chaleira.hook("working", {"session_id": sid, "tool_name": ferramenta,
+                                  "tool_input": {campo: caminho}})
+
+    def test_guarda_os_arquivos_editados(self):
+        self.editou("Write", "/tmp/meu-projeto/novo.txt")
+        self.editou("Edit", "/tmp/meu-projeto/App.java")
+        self.editou("NotebookEdit", "/tmp/meu-projeto/analise.ipynb", campo="notebook_path")
+        self.assertEqual(self.estado()["files"], ["/tmp/meu-projeto/novo.txt",
+                                                  "/tmp/meu-projeto/App.java",
+                                                  "/tmp/meu-projeto/analise.ipynb"])
+
+    def test_arquivo_editado_de_novo_vai_para_o_fim_sem_repetir(self):
+        self.editou("Edit", "/tmp/a.txt")
+        self.editou("Edit", "/tmp/b.txt")
+        self.editou("Edit", "/tmp/a.txt")
+        self.assertEqual(self.estado()["files"], ["/tmp/b.txt", "/tmp/a.txt"])
+
+    def test_lista_guarda_so_os_mais_recentes(self):
+        for i in range(chaleira.MAX_FILES + 5):
+            self.editou("Edit", f"/tmp/arquivo{i}.txt")
+        files = self.estado()["files"]
+        self.assertEqual(len(files), chaleira.MAX_FILES)
+        self.assertEqual(files[-1], f"/tmp/arquivo{chaleira.MAX_FILES + 4}.txt")
+        self.assertEqual(files[0], "/tmp/arquivo5.txt")
+
+    def test_outras_ferramentas_e_entradas_estranhas_nao_entram_na_lista(self):
+        chaleira.hook("working", {"session_id": "s1", "tool_name": "Bash",
+                                  "tool_input": {"command": "ls", "file_path": "/tmp/x"}})
+        self.editou("Read", "/tmp/lido.txt")
+        self.editou("Edit", "relativo.txt")                 # caminho não absoluto
+        chaleira.hook("working", {"session_id": "s1", "tool_name": "Edit", "tool_input": "?"})
+        chaleira.hook("working", {"session_id": "s1", "tool_name": "Edit"})
+        self.assertNotIn("files", self.estado())
+
+    def test_done_e_pedido_novo_mantem_a_lista(self):
+        self.editou("Edit", "/tmp/a.txt")
+        chaleira.hook("done", {"session_id": "s1"})
+        chaleira.hook("working", {"session_id": "s1", "prompt": "outra coisa"})
+        self.assertEqual(self.estado()["files"], ["/tmp/a.txt"])
+
+    def test_gravacao_nao_deixa_arquivo_solto_na_pasta_de_estado(self):
+        self.editou("Edit", "/tmp/a.txt")
+        self.editou("Edit", "/tmp/a.txt", sid="s2")
+        soltos = [n for n in os.listdir(self.dir.name)
+                  if os.path.isfile(os.path.join(self.dir.name, n))]
+        self.assertEqual(sorted(soltos), ["s1", "s2"])
+        trabalho = os.listdir(os.path.join(self.dir.name, chaleira.WORK_SUBDIR))
+        self.assertEqual(sorted(trabalho), ["s1.lock", "s2.lock"])  # nenhum temporário sobrando
+
+    def test_hooks_em_paralelo_nao_perdem_arquivos(self):
+        """Vários PostToolUse ao mesmo tempo, em processos separados, como no Claude Code."""
+        script = os.path.join(AQUI, "chaleira.py")
+        env = dict(os.environ, HOME=self.dir.name)
+        procs = []
+        for i in range(10):
+            data = json.dumps({"session_id": "s1", "tool_name": "Edit",
+                               "tool_input": {"file_path": f"/tmp/paralelo{i}.txt"}})
+            p = subprocess.Popen([sys.executable, script, "hook", "working"],
+                                 stdin=subprocess.PIPE, env=env)
+            p.stdin.write(data.encode())
+            p.stdin.close()
+            procs.append(p)
+        for p in procs:
+            self.assertEqual(p.wait(timeout=30), 0)
+        with open(os.path.join(self.dir.name, ".claude", "chaleira-state", "s1")) as f:
+            files = json.load(f)["files"]
+        self.assertEqual(sorted(files), sorted(f"/tmp/paralelo{i}.txt" for i in range(10)))
 
     def test_end_sem_arquivo_nao_falha(self):
         chaleira.hook("end", {"session_id": "nunca-existiu"})

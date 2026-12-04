@@ -17,7 +17,7 @@ class ResumoTest {
     static final Instant NOW = Instant.parse("2026-11-28T12:00:00Z");
 
     static SessionInfo s(PetState state, Duration ago) {
-        return new SessionInfo("id-" + state + ago, state, "meu-projeto", null, null, NOW.minus(ago), null, null, null, false);
+        return new SessionInfo("id-" + state + ago, state, "meu-projeto", null, null, NOW.minus(ago), null, null, null, false, List.of());
     }
 
     static SessionInfo s(PetState state) {

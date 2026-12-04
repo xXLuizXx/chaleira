@@ -23,7 +23,7 @@ class StateReaderTest {
     static final Instant NOW = Instant.parse("2026-11-28T12:00:00Z");
 
     static SessionInfo session(PetState state, Duration ago) {
-        return new SessionInfo("id-" + state, state, "meu-projeto", null, null, NOW.minus(ago), null, null, null, false);
+        return new SessionInfo("id-" + state, state, "meu-projeto", null, null, NOW.minus(ago), null, null, null, false, List.of());
     }
 
     // ---------- aggregate ----------
@@ -155,6 +155,43 @@ class StateReaderTest {
         assertNull(s.ide());
         assertNull(s.rootPath());
         assertFalse(s.chatActive());
+        assertEquals(List.of(), s.editedFiles());
+    }
+
+    @Test
+    void leOsArquivosEditadosNaOrdem(@TempDir Path tmp) throws IOException {
+        Files.writeString(tmp.resolve("s1"), """
+                {"state": "done", "files": ["/home/x/meu-projeto/a.txt", "/home/x/meu-projeto/b.txt"]}
+                """);
+
+        SessionInfo s = new StateReader(tmp).readAll().get(0);
+
+        assertEquals(List.of("/home/x/meu-projeto/a.txt", "/home/x/meu-projeto/b.txt"), s.editedFiles());
+    }
+
+    @Test
+    void arquivosEditadosEstranhosSaoIgnorados(@TempDir Path tmp) throws IOException {
+        Files.writeString(tmp.resolve("lista-mista"), "{\"state\": \"done\", \"files\": [\"/tmp/a.txt\", 3, null]}");
+        Files.writeString(tmp.resolve("nao-e-lista"), "{\"state\": \"done\", \"files\": \"/tmp/a.txt\"}");
+
+        List<SessionInfo> all = new StateReader(tmp).readAll();
+        SessionInfo mista = all.stream().filter(s -> s.sessionId().equals("lista-mista")).findFirst().orElseThrow();
+        SessionInfo naoLista = all.stream().filter(s -> s.sessionId().equals("nao-e-lista")).findFirst().orElseThrow();
+
+        assertEquals(List.of("/tmp/a.txt"), mista.editedFiles());
+        assertEquals(List.of(), naoLista.editedFiles());
+    }
+
+    @Test
+    void subpastaDeEscritaDoHookNaoViraSessao(@TempDir Path tmp) throws IOException {
+        Files.writeString(tmp.resolve("s1"), "{\"state\": \"working\"}");
+        Path escrita = Files.createDirectory(tmp.resolve(".escrita"));
+        Files.writeString(escrita.resolve("s1.lock"), "");
+
+        List<SessionInfo> all = new StateReader(tmp).readAll();
+
+        assertEquals(1, all.size());
+        assertEquals("s1", all.get(0).sessionId());
     }
 
     // ---------- sessões mortas ----------
