@@ -60,6 +60,11 @@ public class Chaleira extends JComponent {
     private BufferedImage buffer;
     /** Último valor de "piscando" desenhado; no IDLE só redesenha quando ele muda. */
     private boolean lastBlink;
+    /** Quando o Swing desenhou a janela pela primeira vez (0 = ainda não); ver {@link #paintNow}. */
+    private long firstPaint;
+    private static final long SETTLE_NANOS = 1_000_000_000L;
+    /** Houve mudança no primeiro segundo, guardada para desenhar quando ele passar. */
+    private boolean pending;
     /** Desenhar um disco atrás da chaleira (janela sem transparência). */
     private boolean backdrop;
 
@@ -95,12 +100,22 @@ public class Chaleira extends JComponent {
 
     /** IDLE é estático (só pisca); os outros estados animam continuamente. */
     private void tick() {
+        if (pending && settled()) {     // algo mudou no primeiro segundo e ainda não foi desenhado
+            pending = false;
+            paintNow();
+            return;
+        }
         if (state != PetState.IDLE) {
-            repaint();
+            paintNow();
             return;
         }
         boolean blink = isBlinking((System.nanoTime() - start) / 1e9);
-        if (blink != lastBlink) repaint();
+        if (blink != lastBlink) paintNow();
+    }
+
+    /** Já passou o primeiro segundo desde o primeiro desenho do Swing. */
+    private boolean settled() {
+        return firstPaint != 0 && System.nanoTime() - firstPaint > SETTLE_NANOS;
     }
 
     private static boolean isBlinking(double t) {
@@ -120,12 +135,52 @@ public class Chaleira extends JComponent {
         if (newState != state) {
             state = newState;
             stateSince = System.nanoTime();
-            repaint();
+            paintNow();
         }
     }
 
+    /**
+     * Redesenha já, copiando a imagem pronta direto na janela, em vez de pedir ao Swing
+     * ({@code repaint()}). Com a janela transparente no XWayland, o caminho do Swing deixava a
+     * tela mostrar a janela limpa antes do desenho: medido em 04/12 com o gravador do GNOME, a
+     * chaleira sumia em ~35% dos quadros. Aqui a imagem substitui a janela inteira numa operação
+     * só (composição Src), sem esse instante vazio, e a medição deu 0%.
+     */
+    private void paintNow() {
+        // Logo depois de a janela aparecer, copiar direto às vezes mostrava um disco branco por
+        // ~30 ms (3 de 5 aberturas), e redesenhar pelo Swing pisca. Então, no primeiro segundo,
+        // fica só o primeiro desenho, parado; o que mudar nesse tempo é desenhado depois.
+        if (!settled()) {
+            if (firstPaint == 0) repaint();
+            else pending = true;
+            return;
+        }
+        Graphics g = isShowing() ? getGraphics() : null;
+        if (g == null) {
+            repaint();
+            return;
+        }
+        try {
+            renderBuffer();
+            if (buffer == null) return;
+            Graphics2D g2 = (Graphics2D) g;
+            g2.setComposite(AlphaComposite.Src);
+            g2.drawImage(buffer, 0, 0, null);
+            Toolkit.getDefaultToolkit().sync();
+        } finally {
+            g.dispose();
+        }
+    }
+
+    /** Usado pelo Swing quando a janela aparece, muda de tamanho ou é coberta e descoberta. */
     @Override
     protected void paintComponent(Graphics g) {
+        if (firstPaint == 0) firstPaint = System.nanoTime();
+        renderBuffer();
+        if (buffer != null) g.drawImage(buffer, 0, 0, null);        // copia a imagem pronta de uma vez
+    }
+
+    private void renderBuffer() {
         int w = getWidth(), h = getHeight();
         if (w <= 0 || h <= 0) return;
         if (buffer == null || buffer.getWidth() != w || buffer.getHeight() != h) {
@@ -140,8 +195,6 @@ public class Chaleira extends JComponent {
         long now = System.nanoTime();
         drawMascot(b, w, h, (now - start) / 1e9, (now - stateSince) / 1e9);
         b.dispose();
-
-        g.drawImage(buffer, 0, 0, null);        // copia a imagem pronta de uma vez
     }
 
     /** Disco escuro com um aro, do tamanho da janela (que já é recortada em círculo). */
