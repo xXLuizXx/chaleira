@@ -184,6 +184,8 @@ O Faísca roda sem o IntelliJ e sem depender de um JDK instalado: o `jpackage` g
 
   **Validado em 02/12:** depois de reinstalar, a sessão morta de 01/12 (sem `pid`, parada há mais de 12 h) sumiu do painel. **Validado também em 02/12:** com sessões abertas no IntelliJ depois da reinstalação, fechar o IntelliJ fez as sessões sumirem do painel. **Limite:** o `WORKING_TTL` e o `DONE_TTL` continuam valendo para o estado; a limpeza só decide se a linha existe.
 
+- [ ] **Release v0.1.2 (04/12, em andamento):** junta as duas correções depois da 0.1.1: "ir para a sessão" no VS Code pela raiz do projeto, indo direto para a aba do chat (PR #4), e as sessões fechadas à mão sumindo do painel (PR #5). Branch `release/0.1.2` com o `pom.xml` em `0.1.2`. **Falta:** merge do PR, `./construir.sh` na `main`, tag `v0.1.2`, Release no GitHub com o `chaleira-0.1.2-linux-x64.tar.gz` e uma branch devolvendo o `pom.xml` para `0.2.0-SNAPSHOT`.
+
 **Grande objetivo depois da 0.2.0:** facilitar a vida de quem trabalha com muitas sessões ao mesmo tempo. A Chaleira vira o lugar para **ver o que cada sessão está fazendo e responder a ela**, sem abrir o IDE nem o terminal (ver "Ideias para versões futuras"). É o diferencial do projeto. Ordem sugerida em 29/11: feed de atividade → visualizador da conversa → responder ao agente → terminal de verdade, só se fizer falta.
 
 **Ideias para a 0.2.0** (da conversa de 28/11): nomes de classes num idioma só (hoje há `PetWindow`/`SessionsPanel` ao lado de `Apito`/`Atualizador`; o prefixo `Pet` sobrou do nome antigo); `java.util.logging` no lugar do `System.out`; um `CHANGELOG.md`; GIF e print do painel no README.
