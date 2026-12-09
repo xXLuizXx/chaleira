@@ -25,7 +25,7 @@ Com várias sessões abertas, ela mostra a mais urgente: **esperando > trabalhan
 
 - **Clique** na chaleira: abre um painel com todas as sessões (o primeiro pedido, a pasta, o estado e há quanto tempo mudou).
 - **Clique numa sessão do painel**: traz para a frente a janela do IntelliJ ou do VS Code onde ela roda. Se a sessão for do painel de chat da extensão do VS Code, vai direto para a aba dela.
-- **± Ver diff**: embaixo de cada sessão que mexeu em arquivos. Abre o que ela mudou (veja abaixo).
+- **± Ver diff**: embaixo de cada sessão que mexeu em arquivos. Abre o que ela mudou, com busca por Ctrl+F (veja abaixo).
 - **Arraste** com o mouse para qualquer lugar da tela, ou para outro monitor, se você usa mais de um. Ela lembra onde ficou e volta para lá na próxima vez. Se esse monitor for desconectado, ela reaparece na tela principal.
 - **Clique direito**: menu com "Sempre por cima", "Som ao terminar", tamanho, uma demonstração dos estados, esconder e encerrar.
 
@@ -71,6 +71,8 @@ Não precisa de Java instalado: o app já vem com o Java embutido.
    ```
 3. Reabra as sessões do Claude Code que já estavam abertas. Só as sessões novas avisam a Chaleira.
 
+**Para atualizar**, baixe o `.tar.gz` da versão nova e rode o `./instalar.sh` de novo: ele encerra a Chaleira aberta e põe a nova no lugar. Só é preciso reabrir as sessões quando a descrição da versão avisar que o hook mudou.
+
 O instalador **pergunta antes** de mexer no `~/.claude/settings.json` e antes de instalar a extensão do GNOME. Ele instala:
 
 | Onde | O quê |
@@ -103,7 +105,7 @@ Tudo fica no seu computador. O arquivo de cada sessão guarda o estado, a pasta,
 
 - Só Claude Code e só Linux com GNOME, por enquanto.
 - Para sessões no terminal (do IntelliJ ou do VS Code) e no IntelliJ em geral, o clique leva à **janela** do projeto, não à aba exata do terminal. Só as sessões do chat da extensão do VS Code vão direto para a aba.
-- Se uma sessão for encerrada à força (IDE ou terminal fechado, computador desligado), o Claude Code não avisa a Chaleira. Ela percebe sozinha que o processo da sessão sumiu e a tira do painel em até meio segundo. Sessões abertas antes de instalar esta versão só saem depois de 12 h sem sinal, ou na primeira ação delas depois da instalação.
+- Se uma sessão for encerrada à força (IDE ou terminal fechado, computador desligado), o Claude Code não avisa a Chaleira. Ela percebe sozinha que o processo da sessão sumiu e a tira do painel em até meio segundo.
 
 ## O que vem por aí
 
