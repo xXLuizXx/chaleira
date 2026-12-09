@@ -10,15 +10,24 @@ Cada sessão vira um arquivo JSON em ~/.claude/chaleira-state/<session_id>:
   {"state": "working", "first": "...", "last": "...", "cwd": "/home/x/projeto/src",
    "project_dir": "/home/x/projeto", "ide": "vscode", "chat": true,
    "pid": 1234, "pid_start": 987654, "parent_pid": 1200,
-   "files": ["/home/x/projeto/src/App.java"]}
+   "files": ["/home/x/projeto/src/App.java"], "repos": ["/home/x/projeto"],
+   "running": {"toolu_01...": 1733580000.5}}
+
+"files" são os arquivos que a sessão mudou desde o último pedido: pelo Edit/Write ou por um
+comando do Bash (os pendentes no git modificados enquanto o comando rodava, entre o PreToolUse e
+o PostToolUse). Cada pedido novo começa a lista do zero. "repos" são os repositórios dos
+arquivos mudados na sessão toda. "running" guarda o início dos comandos em andamento.
 """
 import contextlib
 import fcntl
 import json
 import os
 import re
+import shlex
+import subprocess
 import sys
 import tempfile
+import time
 
 STATE_DIR = os.path.expanduser("~/.claude/chaleira-state")
 # Trava e arquivos temporários ficam numa subpasta: o app lê como sessão todo arquivo solto
@@ -29,6 +38,18 @@ WORK_SUBDIR = ".escrita"
 EDIT_TOOLS = {"Write": "file_path", "Edit": "file_path", "MultiEdit": "file_path",
               "NotebookEdit": "notebook_path"}
 MAX_FILES = 20
+# Repositórios git onde a sessão mudou arquivos: o app mostra tudo o que está pendente
+# em cada um, num grupo recolhido
+MAX_REPOS = 10
+MAX_TOKENS = 300
+# Comandos do Bash em andamento (tool_use_id -> hora de início), para achar o que mudou durante
+# cada um. Guarda poucos: um comando sem o hook de depois (interrompido) não fica para sempre
+MAX_RUNNING = 10
+# O relógio dos arquivos anda em passos (alguns milissegundos): uma mudança logo depois do
+# início pode ganhar uma data um pouco anterior a ele
+MTIME_SLACK = 1.0
+MAX_STATUS = 1000
+GIT_TIMEOUT = 5
 
 FACES = {
     "working": ("\033[33m", "(◕‿◕)⚙", "trabalhando..."),
@@ -109,11 +130,160 @@ def edited_file(data):
     return path if isinstance(path, str) and os.path.isabs(path) else None
 
 
+def remember(st, key, value, limit):
+    """Põe o valor no fim da lista st[key] (o mais recente por último), sem repetir, até limit."""
+    items = [v for v in st.get(key, []) if isinstance(v, str) and v != value]
+    items.append(value)
+    st[key] = items[-limit:]
+
+
 def remember_file(st, path):
-    """Põe o arquivo no fim da lista (o mais recente por último), sem repetir, até MAX_FILES."""
-    files = [f for f in st.get("files", []) if isinstance(f, str) and f != path]
-    files.append(path)
-    st["files"] = files[-MAX_FILES:]
+    """Guarda o arquivo mudado pela sessão e o repositório dele."""
+    remember(st, "files", path, MAX_FILES)
+    root = git_root(path)
+    if root:
+        remember(st, "repos", root, MAX_REPOS)
+
+
+def git_root(path):
+    """A raiz do repositório git que contém o caminho (a pasta com .git), ou None.
+
+    Só olha o disco, sem rodar o git: o hook roda a cada ferramenta e precisa ser rápido.
+    O caminho pode ser um arquivo, ou nem existir (ainda não criado, ou já apagado).
+    """
+    path = os.path.abspath(path)
+    while not os.path.isdir(path):
+        parent = os.path.dirname(path)
+        if parent == path:
+            return None
+        path = parent
+    home = os.path.abspath(os.path.expanduser("~"))
+    while True:
+        if path == home:
+            return None  # um repositório na pasta pessoal (dotfiles) pegaria qualquer caminho
+        if os.path.exists(os.path.join(path, ".git")):
+            return path
+        parent = os.path.dirname(path)
+        if parent == path:
+            return None
+        path = parent
+
+
+def candidate_path(token, cwd):
+    """O caminho que um pedaço do comando cita, ou None.
+
+    Absoluto (ou com ~) vale mesmo sem existir; relativo só se existir na pasta do comando,
+    para palavras soltas ("status", "main") não virarem caminho. Variáveis do shell ($S/x)
+    não dá para resolver aqui e ficam de fora.
+    """
+    if token.startswith("-"):
+        token = token.split("=", 1)[1] if "=" in token else ""  # --opção=/caminho
+    if not token or "$" in token or "`" in token:
+        return None
+    token = os.path.expanduser(token)
+    if os.path.isabs(token):
+        return token
+    if cwd and os.path.isabs(cwd):
+        path = os.path.join(cwd, token)
+        if os.path.exists(path):
+            return path
+    return None
+
+
+def touched_repos(data):
+    """Os repositórios git onde um comando do Bash pode ter mudado arquivos, sem repetir: o da
+    pasta do comando e os que ele citou (cd, caminhos).
+
+    Um "cd repo && git apply x.diff" muda arquivos que não aparecem no comando, mas o
+    repositório aparece; um "npm run format" não cita nada, mas roda na pasta do projeto.
+    """
+    if data.get("tool_name") != "Bash":
+        return []
+    tool_input = data.get("tool_input")
+    command = tool_input.get("command") if isinstance(tool_input, dict) else None
+    if not isinstance(command, str):
+        return []
+    try:
+        lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
+        lexer.whitespace_split = True
+        tokens = list(lexer)
+    except ValueError:  # aspas sem fechar
+        tokens = command.split()
+    cwd = data.get("cwd") if isinstance(data.get("cwd"), str) else None
+    roots = []
+    if cwd and os.path.isabs(cwd):
+        root = git_root(cwd)
+        if root:
+            roots.append(root)
+    for token in tokens[:MAX_TOKENS]:
+        path = candidate_path(token, cwd)
+        root = git_root(path) if path else None
+        if root and root not in roots:
+            roots.append(root)
+    return roots
+
+
+def pending_files(repo):
+    """Os arquivos com mudança pendente no repositório (git status), em caminhos absolutos.
+
+    Os apagados ficam de fora: sem o arquivo não há data para conferir. O
+    --no-optional-locks evita disputar a trava do índice com o git do usuário ou do IDE.
+    """
+    try:
+        out = subprocess.run(
+            ["git", "--no-optional-locks", "-C", repo, "status", "--porcelain=v1", "-z",
+             "--untracked-files=all"],
+            capture_output=True, timeout=GIT_TIMEOUT, check=True).stdout
+    except (OSError, subprocess.SubprocessError):
+        return []
+    items = out.decode(errors="surrogateescape").split("\0")
+    files = []
+    i = 0
+    while i < len(items) and len(files) < MAX_STATUS:
+        item = items[i]
+        i += 1
+        if len(item) < 4:
+            continue
+        if item[0] in "RC":
+            i += 1  # renomeado ou copiado: o caminho antigo vem no item seguinte
+        if "D" not in item[:2]:
+            files.append(os.path.join(repo, item[3:]))
+    return files
+
+
+def changed_since(repo, start):
+    """Os pendentes do repositório modificados depois de start (hora de início do comando)."""
+    changed = []
+    for path in pending_files(repo):
+        try:
+            if os.stat(path).st_mtime >= start - MTIME_SLACK:
+                changed.append(path)
+        except OSError:
+            pass
+    return changed
+
+
+def is_bash_after(data):
+    return (data.get("tool_name") == "Bash"
+            and data.get("hook_event_name") in ("PostToolUse", "PostToolUseFailure"))
+
+
+def commanded_files(data):
+    """Depois de um comando do Bash: os arquivos que mudaram enquanto ele rodava.
+
+    A hora de início foi guardada pelo PreToolUse. Roda o git fora da trava da sessão, para
+    não segurar os outros hooks; o arquivo de estado é trocado de uma vez, então dá para
+    lê-lo sem a trava.
+    """
+    if not is_bash_after(data):
+        return []
+    start = load_state(data.get("session_id", "default")).get("running", {}).get(data.get("tool_use_id"))
+    if not isinstance(start, (int, float)):
+        return []
+    files = []
+    for repo in touched_repos(data):
+        files.extend(f for f in changed_since(repo, start) if f not in files)
+    return files
 
 
 def strip_md(text):
@@ -241,11 +411,29 @@ def hook(state, data):
                 os.remove(path)
         return
 
+    changed = commanded_files(data)
     with session_lock(sid):
-        update_state(sid, state, data)
+        update_state(sid, state, data, changed)
 
 
-def update_state(sid, state, data):
+def update_running(st, data):
+    """PreToolUse do Bash guarda a hora de início; o hook de depois tira."""
+    if data.get("tool_name") != "Bash" or not isinstance(data.get("tool_use_id"), str):
+        return
+    running = st.get("running")
+    running = dict(running) if isinstance(running, dict) else {}
+    if data.get("hook_event_name") == "PreToolUse":
+        running[data["tool_use_id"]] = time.time()
+        running = dict(list(running.items())[-MAX_RUNNING:])
+    elif is_bash_after(data):
+        running.pop(data["tool_use_id"], None)
+    if running:
+        st["running"] = running
+    else:
+        st.pop("running", None)
+
+
+def update_state(sid, state, data, changed=()):
     st = load_state(sid)
     st["state"] = state
     if data.get("cwd"):
@@ -268,9 +456,15 @@ def update_state(sid, state, data):
         prompt = clean_prompt(prompt)
         st.setdefault("first", prompt)
         st["last"] = prompt
+        # Pedido novo: o diff mostra no topo só o que mudar a partir daqui. Os repositórios
+        # ficam, para o app continuar mostrando o que está pendente neles
+        st.pop("files", None)
     path = edited_file(data)
     if path:
         remember_file(st, path)
+    for changed_path in changed:
+        remember_file(st, changed_path)
+    update_running(st, data)
     save_state(sid, st)
 
 

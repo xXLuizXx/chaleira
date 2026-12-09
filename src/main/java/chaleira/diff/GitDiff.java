@@ -14,7 +14,8 @@ import java.util.concurrent.TimeUnit;
  * O diff de um arquivo editado por uma sessão, pelo {@code git} do sistema.
  *
  * <p>Compara com o último commit ({@code git diff HEAD}), então mostra tudo o que ainda não foi
- * commitado nesse arquivo, inclusive o que estava mudado antes da sessão. Arquivo novo (ainda
+ * commitado nesse arquivo, inclusive o que estava mudado antes da sessão. O diff vem com o arquivo
+ * inteiro; quem recolhe os trechos sem mudança é o {@link Folds}. Arquivo novo (ainda
  * fora do git) e arquivo fora de qualquer repositório aparecem inteiros, como adicionados. As linhas são quebradas para desenhar pelo {@link DiffLines}. Nada aqui roda na thread do Swing: o git pode demorar.
  */
 public final class GitDiff {
@@ -31,6 +32,8 @@ public final class GitDiff {
     }
 
     static final int MAX_BYTES = 512 * 1024;
+    /** Contexto maior que qualquer arquivo: o diff vem com o arquivo inteiro, num trecho só. */
+    static final String FULL_CONTEXT = "--unified=1000000";
     private static final long TIMEOUT_SECONDS = 5;
 
     private GitDiff() {
@@ -62,7 +65,8 @@ public final class GitDiff {
                 return new Result(Kind.NEW_FILE, added.out, added.cut);
             }
             boolean hasHead = git(dir, "rev-parse", "--verify", "--quiet", "HEAD").exit == 0;
-            List<String> args = new ArrayList<>(List.of("diff", "--no-color", "--no-ext-diff"));
+            // O arquivo inteiro como contexto: o popup recolhe os trechos sem mudança (Folds)
+            List<String> args = new ArrayList<>(List.of("diff", "--no-color", "--no-ext-diff", FULL_CONTEXT));
             // Sem nenhum commit ainda: compara com o que está no índice (git add)
             args.add(hasHead ? "HEAD" : "--cached");
             args.add("--");
@@ -80,6 +84,47 @@ public final class GitDiff {
             Thread.currentThread().interrupt();
             return new Result(Kind.ERROR, "Interrompido.", false);
         }
+    }
+
+    /**
+     * Os arquivos com mudança pendente num repositório ({@code git status}: modificados, novos,
+     * apagados, renomeados), em caminhos absolutos, na ordem do git e no máximo
+     * {@link #MAX_REPO_FILES}. Lista vazia se a pasta não existe, não é repositório ou o git falha.
+     */
+    public static List<String> changedFiles(Path repo) {
+        if (!Files.isDirectory(repo)) return List.of();
+        try {
+            Run top = git(repo, "rev-parse", "--show-toplevel");
+            if (top.exit != 0) return List.of();
+            // No formato porcelain, os caminhos são sempre relativos à raiz do repositório
+            Run status = git(repo, "status", "--porcelain=v1", "-z", "--untracked-files=all");
+            if (status.exit != 0) return List.of();
+            return parseStatus(status.out, Path.of(top.out.strip()));
+        } catch (IOException e) {
+            return List.of();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return List.of();
+        }
+    }
+
+    static final int MAX_REPO_FILES = 100;
+
+    /**
+     * Lê a saída de {@code git status --porcelain=v1 -z}: cada item é "XY caminho", separado por \0;
+     * num renomeado ou copiado (X = R ou C) o caminho antigo vem no item seguinte e é pulado.
+     */
+    static List<String> parseStatus(String out, Path base) {
+        List<String> files = new ArrayList<>();
+        String[] items = out.split("\0");
+        for (int i = 0; i < items.length && files.size() < MAX_REPO_FILES; i++) {
+            String item = items[i];
+            if (item.length() < 4) continue;
+            files.add(base.resolve(item.substring(3)).toString());
+            char x = item.charAt(0);
+            if (x == 'R' || x == 'C') i++;
+        }
+        return files;
     }
 
     /**

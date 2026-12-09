@@ -9,7 +9,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-/** A linha "✎ arquivos editados" do painel (só o texto; a janela não é aberta). */
+/** A linha dos arquivos mudados no último pedido, ao lado do "Ver diff" (só o texto; a janela não é aberta). */
 class SessionsPanelTest {
 
     static SessionInfo comArquivos(List<String> files) {
@@ -26,6 +26,14 @@ class SessionsPanelTest {
     void mostraOsDoisMaisRecentesPrimeiroEContaOResto() {
         assertEquals("c.md, B.java e mais 1", SessionsPanel.filesSummary(comArquivos(List.of(
                 "/home/x/meu-projeto/a.txt", "/home/x/meu-projeto/src/B.java", "/home/x/meu-projeto/c.md"))));
+    }
+
+    @Test
+    void pedidoQueNaoMudouNadaMasComRepositoriosAvisa() {
+        SessionInfo s = new SessionInfo("s1", PetState.DONE, "meu-projeto", null, null, Instant.EPOCH,
+                "/home/x/meu-projeto", null, "/home/x/meu-projeto", false, List.of(),
+                List.of("/home/x/repos/antigo", "/home/x/repos/outro-repo"));
+        assertEquals("nada mudou neste pedido", SessionsPanel.filesSummary(s));
     }
 
     @Test

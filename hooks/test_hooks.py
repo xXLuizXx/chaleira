@@ -29,7 +29,7 @@ def comandos(settings, evento):
 class DesiredTest(unittest.TestCase):
     """configurar_hooks.desired: o settings.json que queremos, sem estragar o resto."""
 
-    def test_settings_vazio_ganha_os_cinco_hooks(self):
+    def test_settings_vazio_ganha_todos_os_hooks(self):
         novo, removidos, _ = configurar_hooks.desired({}, HOOK)
         self.assertEqual(set(novo["hooks"]), set(configurar_hooks.EVENTS))
         self.assertEqual(comandos(novo, "Stop"), [f'python3 "{HOOK}" hook done'])
@@ -53,7 +53,13 @@ class DesiredTest(unittest.TestCase):
         self.assertEqual(novo["model"], "opus")
         self.assertIn("meu-aviso.sh", comandos(novo, "Stop"))
         self.assertIn(f'python3 "{HOOK}" hook done', comandos(novo, "Stop"))
-        self.assertEqual(comandos(novo, "PreToolUse"), ["checa.sh"])
+        self.assertEqual(comandos(novo, "PreToolUse"), ["checa.sh", f'python3 "{HOOK}" hook working'])
+
+    def test_hooks_do_bash_tem_matcher(self):
+        novo, _, _ = configurar_hooks.desired({}, HOOK)
+        for evento in ("PreToolUse", "PostToolUseFailure"):
+            self.assertEqual([g.get("matcher") for g in novo["hooks"][evento]], ["Bash"])
+        self.assertNotIn("matcher", novo["hooks"]["PostToolUse"][0])  # Edit/Write também passam por ele
 
     def test_aplicar_duas_vezes_da_o_mesmo_resultado(self):
         # É isso que faz o instalar.sh dizer "já configurados" na segunda vez
@@ -267,11 +273,186 @@ class HookTest(unittest.TestCase):
         chaleira.hook("working", {"session_id": "s1", "tool_name": "Edit"})
         self.assertNotIn("files", self.estado())
 
-    def test_done_e_pedido_novo_mantem_a_lista(self):
+    def test_done_mantem_a_lista(self):
         self.editou("Edit", "/tmp/a.txt")
         chaleira.hook("done", {"session_id": "s1"})
-        chaleira.hook("working", {"session_id": "s1", "prompt": "outra coisa"})
         self.assertEqual(self.estado()["files"], ["/tmp/a.txt"])
+
+    def test_pedido_novo_comeca_a_lista_do_zero_e_mantem_os_repositorios(self):
+        repo = self.repositorio("meu-repo")
+        self.editou("Edit", os.path.join(repo, "src", "Service.java"))
+        chaleira.hook("done", {"session_id": "s1"})
+        chaleira.hook("working", {"session_id": "s1", "prompt": "agora o controller"})
+        st = self.estado()
+        self.assertNotIn("files", st)
+        self.assertEqual(st["repos"], [repo])
+        self.editou("Edit", os.path.join(repo, "src", "Controller.java"))
+        self.assertEqual(self.estado()["files"], [os.path.join(repo, "src", "Controller.java")])
+
+    def test_lembrete_do_sistema_nao_zera_a_lista(self):
+        self.editou("Edit", "/tmp/a.txt")
+        chaleira.hook("working", {"session_id": "s1", "prompt": "<system-reminder>x</system-reminder>"})
+        self.assertEqual(self.estado()["files"], ["/tmp/a.txt"])
+
+    def repositorio(self, nome, git=False):
+        """Uma pasta com .git e um arquivo commitado. Sem git=True, só a pasta .git (basta para
+        achar a raiz); com git=True, um repositório de verdade, para o git status."""
+        raiz = os.path.join(self.dir.name, "repos", nome)
+        os.makedirs(os.path.join(raiz, "src"))
+        with open(os.path.join(raiz, "src", "App.java"), "w") as f:
+            f.write("class App {}\n")
+        if not git:
+            os.makedirs(os.path.join(raiz, ".git"))
+            return raiz
+        for args in (["init", "-q"], ["add", "."],
+                     ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "inicio"]):
+            subprocess.run(["git", "-C", raiz, *args], check=True, capture_output=True)
+        return raiz
+
+    def bash(self, comando, evento="PostToolUse", cwd=None, sid="s1", uso="toolu_1"):
+        data = {"session_id": sid, "hook_event_name": evento, "tool_name": "Bash",
+                "tool_input": {"command": comando}, "tool_use_id": uso}
+        if cwd:
+            data["cwd"] = cwd
+        chaleira.hook("working", data)
+
+    def escrever(self, caminho, texto, antigo=False):
+        os.makedirs(os.path.dirname(caminho), exist_ok=True)
+        with open(caminho, "w") as f:
+            f.write(texto)
+        if antigo:  # mudado à mão antes do comando
+            os.utime(caminho, (1_000_000_000, 1_000_000_000))
+
+    # ---- quais repositórios um comando pode ter mexido ----
+
+    def citados(self, comando, cwd=None):
+        data = {"tool_name": "Bash", "tool_input": {"command": comando}}
+        if cwd:
+            data["cwd"] = cwd
+        return chaleira.touched_repos(data)
+
+    def test_repositorio_citado_num_cd(self):
+        repo = self.repositorio("outro-repo")
+        self.assertEqual(self.citados(f"cd {repo} && git apply /tmp/scratchpad/mudanca.diff"), [repo])
+
+    def test_repositorio_da_pasta_do_comando(self):
+        repo = self.repositorio("meu-projeto")
+        self.assertEqual(self.citados("npm run format", cwd=os.path.join(repo, "src")), [repo])
+
+    def test_caminho_relativo_que_existe_na_pasta_do_comando(self):
+        repo, outro = self.repositorio("meu-projeto"), self.repositorio("outro")
+        self.assertEqual(self.citados("cp src/App.java ../outro/src/", cwd=repo), [repo, outro])
+
+    def test_arquivo_ainda_nao_criado_dentro_de_um_repositorio(self):
+        repo = self.repositorio("meu-projeto")
+        self.assertEqual(self.citados(f"cp /tmp/novo.txt {repo}/src/sub/novo.txt"), [repo])
+
+    def test_opcao_com_caminho_e_til(self):
+        repo = self.repositorio("meu-projeto")
+        self.assertEqual(self.citados(f"git --git-dir={repo}/.git status"), [repo])
+        with mock.patch.dict(os.environ, {"HOME": os.path.dirname(repo)}):
+            self.assertEqual(self.citados("ls ~/meu-projeto/src"), [repo])
+
+    def test_comandos_sem_repositorio(self):
+        self.repositorio("meu-projeto")
+        self.assertEqual(self.citados("ls"), [])
+        self.assertEqual(self.citados("git status && echo main", cwd=self.dir.name), [])  # palavras soltas
+        self.assertEqual(self.citados("cat $R/src/App.java"), [])                         # variável do shell
+        self.assertEqual(self.citados("cat /tmp/nao-existe-de-jeito-nenhum/x.txt"), [])   # fora de repositório
+        self.assertEqual(self.citados("echo 'aspas sem fechar"), [])
+
+    def test_repositorio_na_pasta_pessoal_nao_conta(self):
+        repo = self.repositorio("casa")
+        with mock.patch.dict(os.environ, {"HOME": repo}):
+            self.assertIsNone(chaleira.git_root(os.path.join(repo, "src", "App.java")))
+
+    # ---- o que mudou durante o comando ----
+
+    def test_comando_que_muda_arquivos_guarda_os_arquivos_e_o_repositorio(self):
+        """O caso real: o patch muda arquivos que não aparecem no comando."""
+        repo = self.repositorio("outro-repo", git=True)
+        self.bash(f"cd {repo} && git apply /tmp/mudanca.diff", evento="PreToolUse")
+        self.escrever(os.path.join(repo, "src", "App.java"), "class App { int x; }\n")
+        self.escrever(os.path.join(repo, "src", "Novo.java"), "class Novo {}\n")
+        self.bash(f"cd {repo} && git apply /tmp/mudanca.diff")
+        st = self.estado()
+        self.assertEqual(sorted(st["files"]), [os.path.join(repo, "src", "App.java"),
+                                               os.path.join(repo, "src", "Novo.java")])
+        self.assertEqual(st["repos"], [repo])
+        self.assertNotIn("running", st)  # o início do comando já foi usado
+
+    def test_pendente_de_antes_do_comando_nao_entra(self):
+        """Mudança feita à mão (ou por outra sessão) antes do comando: fica só no grupo do repositório."""
+        repo = self.repositorio("meu-projeto", git=True)
+        self.escrever(os.path.join(repo, "src", "App.java"), "class App { /* à mão */ }\n", antigo=True)
+        self.escrever(os.path.join(repo, "src", "Mao.java"), "class Mao {}\n", antigo=True)
+        self.bash("mvn test", evento="PreToolUse", cwd=repo)
+        self.bash("mvn test", cwd=repo)
+        st = self.estado()
+        self.assertNotIn("files", st)
+        self.assertNotIn("repos", st)
+
+    def test_comando_que_falha_tambem_conta(self):
+        repo = self.repositorio("meu-projeto", git=True)
+        self.bash("./formatar.sh", evento="PreToolUse", cwd=repo)
+        self.escrever(os.path.join(repo, "src", "App.java"), "class App {  }\n")
+        self.bash("./formatar.sh", evento="PostToolUseFailure", cwd=repo)
+        self.assertEqual(self.estado()["files"], [os.path.join(repo, "src", "App.java")])
+
+    def test_sem_o_inicio_do_comando_nao_procura_mudancas(self):
+        """Hook antigo no PreToolUse (ou nenhum): sem a hora de início, nada é atribuído à sessão."""
+        repo = self.repositorio("meu-projeto", git=True)
+        self.escrever(os.path.join(repo, "src", "App.java"), "class App { int y; }\n")
+        self.bash("ls", cwd=repo)
+        self.assertNotIn("files", self.estado())
+
+    def test_cada_comando_usa_o_proprio_inicio(self):
+        repo = self.repositorio("meu-projeto", git=True)
+        self.bash("sleep 1", evento="PreToolUse", cwd=repo, uso="toolu_a")
+        self.bash("echo", evento="PreToolUse", cwd=repo, uso="toolu_b")
+        self.assertEqual(set(self.estado()["running"]), {"toolu_a", "toolu_b"})
+        self.bash("echo", cwd=repo, uso="toolu_b")
+        self.assertEqual(set(self.estado()["running"]), {"toolu_a"})
+
+    def test_guarda_o_inicio_de_poucos_comandos(self):
+        for i in range(chaleira.MAX_RUNNING + 3):
+            self.bash("ls", evento="PreToolUse", uso=f"toolu_{i}")
+        running = self.estado()["running"]
+        self.assertEqual(len(running), chaleira.MAX_RUNNING)
+        self.assertIn(f"toolu_{chaleira.MAX_RUNNING + 2}", running)
+        self.assertNotIn("toolu_0", running)
+
+    def test_pendentes_tiram_os_apagados_e_seguem_os_renomeados(self):
+        repo = self.repositorio("meu-projeto", git=True)
+        subprocess.run(["git", "-C", repo, "mv", "src/App.java", "src/Principal.java"], check=True)
+        self.escrever(os.path.join(repo, "novo dir", "a b.txt"), "x\n")
+        self.assertEqual(sorted(chaleira.pending_files(repo)),
+                         [os.path.join(repo, "novo dir", "a b.txt"), os.path.join(repo, "src", "Principal.java")])
+        subprocess.run(["git", "-C", repo, "rm", "-q", "--cached", "src/Principal.java"], check=True)
+        os.remove(os.path.join(repo, "src", "Principal.java"))
+        self.assertEqual(chaleira.pending_files(repo), [os.path.join(repo, "novo dir", "a b.txt")])
+
+    def test_pasta_que_nao_e_repositorio_nao_tem_pendentes(self):
+        self.assertEqual(chaleira.pending_files(self.dir.name), [])
+
+    def test_edit_guarda_o_repositorio_do_arquivo(self):
+        repo = self.repositorio("meu-projeto")
+        self.editou("Edit", os.path.join(repo, "src", "App.java"))
+        self.editou("Edit", "/tmp/fora-de-repositorio.txt")
+        self.assertEqual(self.estado()["repos"], [repo])
+
+    def test_repositorios_sem_repetir_o_mais_recente_por_ultimo(self):
+        a, b = self.repositorio("a"), self.repositorio("b")
+        self.editou("Edit", os.path.join(a, "src", "App.java"))
+        self.editou("Edit", os.path.join(b, "src", "App.java"))
+        self.editou("Edit", os.path.join(a, "src", "Outro.java"))
+        self.assertEqual(self.estado()["repos"], [b, a])
+
+    def test_guarda_so_os_repositorios_mais_recentes(self):
+        repos = [self.repositorio(f"r{i}") for i in range(chaleira.MAX_REPOS + 2)]
+        for r in repos:
+            self.editou("Edit", os.path.join(r, "src", "App.java"))
+        self.assertEqual(self.estado()["repos"], repos[-chaleira.MAX_REPOS:])
 
     def test_gravacao_nao_deixa_arquivo_solto_na_pasta_de_estado(self):
         self.editou("Edit", "/tmp/a.txt")

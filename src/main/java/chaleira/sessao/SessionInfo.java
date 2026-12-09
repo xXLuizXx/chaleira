@@ -18,8 +18,12 @@ import java.util.List;
  *                    quando o Claude dá "cd"); pode ser null (arquivo antigo)
  * @param chatActive  campo "chat": true se a sessão roda no painel de chat da extensão do VS Code,
  *                    false no terminal ou quando o campo falta
- * @param editedFiles campo "files": caminhos absolutos dos arquivos que a sessão editou, o mais
- *                    recente por último; lista vazia quando o campo falta (nunca null)
+ * @param editedFiles campo "files": caminhos absolutos dos arquivos que a sessão mudou desde o último
+ *                    pedido (o hook zera a lista a cada pedido), o mais recente por último; lista vazia
+ *                    quando o campo falta (nunca null)
+ * @param repos       campo "repos": raízes dos repositórios git onde a sessão mudou arquivos (pelo
+ *                    Edit ou por um comando do Bash), na sessão toda; o mais recente por último; lista
+ *                    vazia quando o campo falta (nunca null)
  */
 public record SessionInfo(
         String sessionId,
@@ -32,9 +36,24 @@ public record SessionInfo(
         String ide,
         String rootPath,
         boolean chatActive,
-        List<String> editedFiles) {
+        List<String> editedFiles,
+        List<String> repos) {
 
     public SessionInfo {
         editedFiles = editedFiles == null ? List.of() : List.copyOf(editedFiles);
+        repos = repos == null ? List.of() : List.copyOf(repos);
+    }
+
+    /** Sem repositórios (arquivos de hooks antigos e os testes que não precisam deles). */
+    public SessionInfo(String sessionId, PetState state, String project, String firstPrompt, String lastPrompt,
+                       Instant updatedAt, String cwd, String ide, String rootPath, boolean chatActive,
+                       List<String> editedFiles) {
+        this(sessionId, state, project, firstPrompt, lastPrompt, updatedAt, cwd, ide, rootPath, chatActive,
+                editedFiles, List.of());
+    }
+
+    /** A sessão tem algo para o diff: arquivos mudados ou repositórios deles. */
+    public boolean hasDiff() {
+        return !editedFiles.isEmpty() || !repos.isEmpty();
     }
 }

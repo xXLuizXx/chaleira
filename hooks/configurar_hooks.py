@@ -23,10 +23,18 @@ SETTINGS = os.path.expanduser(os.environ.get("CHALEIRA_SETTINGS", "~/.claude/set
 # Evento do Claude Code -> estado gravado pelo chaleira.py
 EVENTS = {
     "UserPromptSubmit": "working",
+    # Antes e depois de cada comando do Bash: o que mudar no git entre os dois foi a sessão
+    "PreToolUse": "working",
     "PostToolUse": "working",
+    "PostToolUseFailure": "working",
     "Stop": "done",
     "Notification": "waiting",
     "SessionEnd": "end",
+}
+# Eventos que só precisam de uma ferramenta (os outros rodam para todas)
+MATCHERS = {
+    "PreToolUse": "Bash",
+    "PostToolUseFailure": "Bash",
 }
 
 
@@ -56,9 +64,10 @@ def desired(settings, hook_path):
             del hooks[event]
 
     for event, state in EVENTS.items():
-        hooks.setdefault(event, []).append({
-            "hooks": [{"type": "command", "command": f'python3 "{hook_path}" hook {state}'}]
-        })
+        group = {"hooks": [{"type": "command", "command": f'python3 "{hook_path}" hook {state}'}]}
+        if event in MATCHERS:
+            group = {"matcher": MATCHERS[event], **group}
+        hooks.setdefault(event, []).append(group)
 
     status = new.get("statusLine")
     migrated_status = isinstance(status, dict) and "clawd.py" in str(status.get("command", ""))

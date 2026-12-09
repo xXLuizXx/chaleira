@@ -18,16 +18,20 @@ import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
 import java.awt.geom.RoundRectangle2D;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.prefs.Preferences;
 
 /**
- * Janela com os arquivos que uma sessão editou e o diff de cada um ({@link GitDiff}).
+ * Janela com os arquivos que uma sessão mudou no último pedido e o diff de cada um ({@link GitDiff}).
  *
- * <p>À esquerda, os arquivos (o mais recente no topo) com a contagem de linhas +/−; à direita,
+ * <p>À esquerda, os arquivos (o mais recente no topo) com a contagem de linhas +/− e, embaixo, um
+ * grupo recolhido por repositório que a sessão mexeu, com tudo o que está pendente nele; à direita,
  * um cabeçalho com o arquivo, um selo (NOVO, MODIFICADO…) e o botão Atualizar, e o diff
  * desenhado pela {@link DiffView}. O git roda para todos os arquivos de uma vez, fora da thread
  * do Swing, ao abrir e no Atualizar. Uma janela por sessão: abrir de novo traz a mesma para a
@@ -58,8 +62,9 @@ public final class DiffWindow {
     /** O popup aberto (um por vez). Só mexido na thread do Swing. */
     private static DiffWindow current;
 
-    /** O resultado do git para um arquivo, já quebrado em linhas e com as cores da linguagem. */
-    private record Entry(GitDiff.Result result, DiffLines.Parsed parsed, List<List<Syntax.Span>> spans) {
+    /** O resultado do git para um arquivo, já quebrado em linhas, com as cores e os blocos da linguagem. */
+    private record Entry(GitDiff.Result result, DiffLines.Parsed parsed, List<List<Syntax.Span>> spans,
+                         List<Blocks.Block> blocks) {
     }
 
     private final JDialog dialog;
@@ -68,8 +73,18 @@ public final class DiffWindow {
     private final DefaultListModel<Object> files = new DefaultListModel<>();
     private final JList<Object> fileList = new JList<>(files);
 
-    /** Linha "▸ .md (3)" da lista: agrupa arquivos que geralmente não vão para o repositório. */
+    /**
+     * Linha recolhível da lista: "▸ .md (3)", com arquivos que geralmente não vão para o repositório,
+     * ou "▸ meu-repo (5)", com tudo o que está pendente num repositório onde a sessão mudou
+     * arquivos, inclusive o que foi mudado fora dela (à mão, por outra sessão).
+     */
     record Group(String label, int count, boolean expanded) {
+    }
+
+    static final String MD_GROUP = ".md";
+
+    /** O resultado de uma carga: o git de cada arquivo e os pendentes de cada repositório. */
+    private record Loaded(Map<String, Entry> entries, Map<String, List<String>> others) {
     }
     private final Map<String, Entry> entries = new HashMap<>();
     private final DiffView diffView = new DiffView(PREFS.getInt(FONT_KEY, DiffView.DEFAULT_FONT));
@@ -83,15 +98,19 @@ public final class DiffWindow {
     private Rectangle restoreBounds;
     private final JLabel stats = new JLabel();
     private String root;
-    /** Todos os arquivos que a sessão editou (o mais recente primeiro); a lista mostra só os com mudança. */
+    /** Os arquivos que a sessão mudou no último pedido (o mais recente primeiro); a lista mostra só os com mudança. */
     private List<String> allFiles = List.of();
     /** O arquivo a escolher quando a carga terminar (o pedido ao abrir, ou o escolhido antes do Atualizar). */
     private String wanted;
     private boolean loading;
-    /** Os arquivos com mudança, na ordem da lista (sem os grupos). */
+    /** Repositórios onde a sessão mudou arquivos: os do último pedido primeiro ({@link #orderRepos}). */
+    private List<String> repos = List.of();
+    /** Os arquivos editados com mudança, na ordem da lista (sem os grupos). */
     private List<String> shown = List.of();
-    /** O grupo dos .md está aberto? Começa fechado a cada sessão aberta. */
-    private boolean groupExpanded;
+    /** Por repositório: todos os arquivos pendentes nele (os da sessão também). */
+    private Map<String, List<String>> others = Map.of();
+    /** Os grupos abertos (pelo rótulo). Começam fechados a cada sessão aberta. */
+    private final Set<String> expanded = new HashSet<>();
     /** O arquivo mostrado agora, para voltar a ele depois de abrir ou fechar o grupo. */
     private String currentFile;
     /** Remontando a lista: a seleção muda sozinha e não deve abrir/fechar o grupo. */
@@ -139,14 +158,14 @@ public final class DiffWindow {
         fileList.setCellRenderer(new ListCell());
         fileList.addListSelectionListener(e -> {
             if (e.getValueIsAdjusting() || rebuilding) return;
-            if (fileList.getSelectedValue() instanceof Group) {
-                groupExpanded = !groupExpanded;   // clicar no grupo abre ou fecha
+            if (fileList.getSelectedValue() instanceof Group g) {
+                if (!expanded.remove(g.label())) expanded.add(g.label());   // clicar no grupo abre ou fecha
                 rebuildList(currentFile);
             } else {
                 showSelected();
             }
         });
-        JLabel sideTitle = new JLabel("ARQUIVOS EDITADOS");
+        JLabel sideTitle = new JLabel("MUDADOS NO ÚLTIMO PEDIDO");
         sideTitle.setForeground(MUTED);
         sideTitle.setFont(sideTitle.getFont().deriveFont(Font.BOLD, 11f));
         sideTitle.setBorder(new EmptyBorder(14, 14, 2, 14));
@@ -267,8 +286,11 @@ public final class DiffWindow {
         List<String> edited = new java.util.ArrayList<>(s.editedFiles());
         java.util.Collections.reverse(edited);   // o mais recente no topo
         allFiles = List.copyOf(edited);
+        List<String> cited = new ArrayList<>(s.repos());
+        java.util.Collections.reverse(cited);
+        repos = orderRepos(cited, allFiles);
         wanted = file;
-        groupExpanded = false;
+        expanded.clear();
         load();
 
         // Ocupa boa parte da tela do mascote, sem passar dela
@@ -284,41 +306,49 @@ public final class DiffWindow {
     }
 
     /**
-     * Roda o git para todos os arquivos editados, fora da thread do Swing, e depois mostra na lista
-     * só os que têm mudança: os já commitados não têm diff para mostrar.
+     * Roda o git para todos os arquivos editados e para os repositórios deles, fora da thread do
+     * Swing, e depois mostra na lista só os que têm mudança: os já commitados não têm diff para mostrar.
      */
     private void load() {
         int id = ++loadId;
         if (selectedFile() != null) wanted = selectedFile();   // Atualizar mantém o arquivo escolhido
         List<String> paths = allFiles;
+        List<String> repoList = repos;
         loading = true;
         shown = List.of();
+        others = Map.of();
         entries.clear();
         rebuilding = true;
         files.clear();
         rebuilding = false;
         showSelected();
-        new SwingWorker<Map<String, Entry>, Void>() {
+        new SwingWorker<Loaded, Void>() {
             @Override
-            protected Map<String, Entry> doInBackground() {
+            protected Loaded doInBackground() {
                 Map<String, Entry> result = new LinkedHashMap<>();
-                for (String path : paths) {
-                    GitDiff.Result r = GitDiff.of(Path.of(path));
-                    boolean hasDiff = r.kind() == GitDiff.Kind.CHANGED || r.kind() == GitDiff.Kind.NEW_FILE
-                            || r.kind() == GitDiff.Kind.NOT_IN_REPO;
-                    DiffLines.Parsed parsed = hasDiff ? DiffLines.parse(r.text()) : null;
-                    List<List<Syntax.Span>> colors = parsed != null
-                            ? Syntax.highlight(parsed.rows(), Syntax.styleFor(Path.of(path))) : List.of();
-                    result.put(path, new Entry(r, parsed, colors));
+                for (String path : paths) result.put(path, entry(path));
+                // Tudo o que está pendente em cada repositório, inclusive os arquivos da sessão
+                // (o git de cada arquivo roda uma vez só)
+                Map<String, List<String>> byRepo = new LinkedHashMap<>();
+                for (String repo : repoList) {
+                    List<String> list = new ArrayList<>();
+                    for (String f : GitDiff.changedFiles(Path.of(repo))) {
+                        Entry e = result.computeIfAbsent(f, DiffWindow::entry);
+                        if (e.result().kind() == GitDiff.Kind.NO_CHANGES) continue;
+                        list.add(f);
+                    }
+                    if (!list.isEmpty()) byRepo.put(repo, List.copyOf(list));
                 }
-                return result;
+                return new Loaded(result, byRepo);
             }
 
             @Override
             protected void done() {
                 if (id != loadId) return;
                 try {
-                    entries.putAll(get());
+                    Loaded loaded = get();
+                    entries.putAll(loaded.entries());
+                    others = loaded.others();
                 } catch (Exception e) {
                     message.setText("Erro ao calcular o diff: " + e.getMessage());
                 }
@@ -327,11 +357,49 @@ public final class DiffWindow {
                     Entry e = entries.get(path);
                     return e != null ? e.result().kind() : null;
                 });
-                // Só há .md: abre o grupo, senão a lista pareceria vazia
-                if (shown.stream().allMatch(DiffWindow::grouped)) groupExpanded = true;
+                // Só .md da sessão: abre o grupo deles, senão a lista pareceria vazia. Os grupos
+                // dos repositórios ficam sempre fechados: trazem mudanças de fora da sessão
+                if (!shown.isEmpty() && shown.stream().allMatch(DiffWindow::grouped)) {
+                    expanded.add(MD_GROUP);
+                }
                 rebuildList(wanted);
             }
         }.execute();
+    }
+
+    /** O git de um arquivo, já quebrado em linhas e colorido. Roda fora da thread do Swing. */
+    private static Entry entry(String path) {
+        GitDiff.Result r = GitDiff.of(Path.of(path));
+        boolean hasDiff = r.kind() == GitDiff.Kind.CHANGED || r.kind() == GitDiff.Kind.NEW_FILE
+                || r.kind() == GitDiff.Kind.NOT_IN_REPO;
+        DiffLines.Parsed parsed = hasDiff ? DiffLines.parse(r.text()) : null;
+        String style = Syntax.styleFor(Path.of(path));
+        List<List<Syntax.Span>> colors = parsed != null ? Syntax.highlight(parsed.rows(), style) : List.of();
+        // Diff cortado (grande demais): os blocos ficariam sem fim; recolhe por trechos
+        List<Blocks.Block> blocks = parsed != null && !r.cut() ? Blocks.of(parsed.rows(), style) : List.of();
+        return new Entry(r, parsed, colors, blocks);
+    }
+
+    /**
+     * A ordem dos grupos dos repositórios: primeiro os que têm arquivos mudados no último pedido,
+     * depois os mexidos em pedidos anteriores; dentro de cada parte, a ordem recebida.
+     */
+    static List<String> orderRepos(List<String> repos, List<String> files) {
+        List<String> now = new ArrayList<>();
+        List<String> before = new ArrayList<>();
+        for (String repo : repos) {
+            Path r = Path.of(repo);
+            boolean touched = files.stream().anyMatch(f -> Path.of(f).startsWith(r));
+            (touched ? now : before).add(repo);
+        }
+        now.addAll(before);
+        return List.copyOf(now);
+    }
+
+    /** O rótulo do grupo de um repositório: o nome da pasta dele. */
+    static String repoGroup(String repo) {
+        Path name = Path.of(repo).getFileName();
+        return name != null ? name.toString() : repo;
     }
 
     /** O arquivo escolhido na lista, ou null (nada escolhido, ou a linha de um grupo). */
@@ -340,13 +408,13 @@ public final class DiffWindow {
     }
 
     /**
-     * Remonta a lista com os arquivos com mudança e o grupo dos .md (aberto ou fechado) e escolhe
+     * Remonta a lista com os arquivos com mudança e os grupos (abertos ou fechados) e escolhe
      * {@code select}; se ele não estiver visível (ex.: um .md com o grupo fechado), o primeiro arquivo.
      */
     private void rebuildList(String select) {
         rebuilding = true;
         files.clear();
-        List<Object> items = listItems(shown, groupExpanded);
+        List<Object> items = listItems(shown, others, expanded);
         items.forEach(files::addElement);
         int index = select != null ? items.indexOf(select) : -1;
         if (index < 0) {
@@ -363,51 +431,89 @@ public final class DiffWindow {
         return lower.endsWith(".md") || lower.endsWith(".markdown");
     }
 
+    /** Só os arquivos editados e o grupo dos .md (sem os grupos dos repositórios). */
+    static List<Object> listItems(List<String> files, boolean mdExpanded) {
+        return listItems(files, Map.of(), mdExpanded ? Set.of(MD_GROUP) : Set.of());
+    }
+
     /**
-     * Os itens da lista: primeiro os arquivos comuns, na ordem de {@code files}; depois, se houver
-     * .md, a linha do grupo e, com ele aberto, os .md.
+     * Os itens da lista: primeiro os arquivos editados comuns, na ordem de {@code files}; depois um
+     * grupo por repositório, com tudo o que está pendente nele; por último, se houver .md editados, o
+     * grupo deles. Os grupos em {@code expanded} (pelo rótulo) vêm seguidos dos seus arquivos.
      */
-    static List<Object> listItems(List<String> files, boolean expanded) {
-        List<Object> items = new java.util.ArrayList<>();
-        List<String> group = new java.util.ArrayList<>();
+    static List<Object> listItems(List<String> files, Map<String, List<String>> others, Set<String> expanded) {
+        List<Object> items = new ArrayList<>();
+        List<String> md = new ArrayList<>();
         for (String f : files) {
-            if (grouped(f)) group.add(f);
+            if (grouped(f)) md.add(f);
             else items.add(f);
         }
-        if (!group.isEmpty()) {
-            items.add(new Group(".md", group.size(), expanded));
-            if (expanded) items.addAll(group);
-        }
+        others.forEach((repo, list) -> addGroup(items, repoGroup(repo), list, expanded));
+        addGroup(items, MD_GROUP, md, expanded);
         return items;
+    }
+
+    private static void addGroup(List<Object> items, String label, List<String> group, Set<String> expanded) {
+        if (group.isEmpty()) return;
+        boolean open = expanded.contains(label);
+        items.add(new Group(label, group.size(), open));
+        if (open) items.addAll(group);
+    }
+
+    /**
+     * A pasta para mostrar embaixo do nome: relativa à raiz do projeto quando o arquivo está nela
+     * ("raiz do projeto" se estiver direto na raiz); em outro repositório, a partir do nome dele
+     * ("meu-repo/src"); senão, a pasta completa.
+     */
+    private String where(String file) {
+        Path path = Path.of(file);
+        Path parent = path.getParent();
+        if (root != null && path.startsWith(Path.of(root))) {
+            String relative = GitDiff.displayName(file, root);
+            return relative.contains("/") ? relative.substring(0, relative.lastIndexOf('/')) : "raiz do projeto";
+        }
+        for (String repo : repos) {
+            Path r = Path.of(repo);
+            if (parent != null && path.startsWith(r) && r.getParent() != null) {
+                return r.getParent().relativize(parent).toString();
+            }
+        }
+        return String.valueOf(parent);
     }
 
     private void showSelected() {
         String file = selectedFile();
         if (file != null) currentFile = file;
-        if (file == null && !loading && !shown.isEmpty()) {
-            // Só o grupo fechado na lista (ou a linha dele escolhida): convida a abrir
-            setHeader("Arquivos .md recolhidos", " ", null, null, "");
-            showMessage("Clique em “▸ .md” na lista para ver os arquivos de anotação.");
+        if (file == null && !loading && (!shown.isEmpty() || !others.isEmpty())) {
+            // Só grupos fechados na lista (ou a linha de um deles escolhida): convida a abrir
+            if (allFiles.isEmpty()) {
+                setHeader("Nada mudou neste pedido", " ", null, null, "");
+                showMessage("O último pedido não mudou arquivos. Clique num repositório (▸) da lista para ver o que está pendente nele.");
+            } else if (shown.isEmpty()) {
+                setHeader("Arquivos recolhidos", " ", null, null, "");
+                showMessage("O que o último pedido mudou já foi commitado. Clique num repositório (▸) da lista para ver o que está pendente nele.");
+            } else {
+                setHeader("Arquivos recolhidos", " ", null, null, "");
+                showMessage("Clique num grupo (▸) da lista para ver os arquivos dele.");
+            }
             return;
         }
         if (file == null) {
             if (loading) {
-                setHeader("Arquivos editados", " ", null, null, "");
+                setHeader("Último pedido", " ", null, null, "");
                 showMessage("Rodando git diff…");
             } else if (allFiles.isEmpty()) {
-                setHeader("Nenhum arquivo editado", " ", null, null, "");
-                showMessage("Esta sessão ainda não editou arquivos.");
+                setHeader("Nada mudou neste pedido", " ", null, null, "");
+                showMessage(repos.isEmpty() ? "O último pedido não mudou arquivos."
+                        : "O último pedido não mudou arquivos, e não há nada pendente nos repositórios que a sessão mexeu.");
             } else {
                 setHeader("Nada pendente", " ", null, null, "");
-                showMessage("Tudo o que esta sessão editou já foi commitado: não há mudanças para mostrar.");
+                showMessage("Tudo o que o último pedido mudou já foi commitado: não há mudanças para mostrar.");
             }
             return;
         }
         String name = Path.of(file).getFileName().toString();
-        String relative = GitDiff.displayName(file, root);
-        String dir = relative.contains("/") ? relative.substring(0, relative.lastIndexOf('/')) : "";
-        boolean insideRoot = root != null && Path.of(file).startsWith(Path.of(root));
-        String where = insideRoot ? (dir.isEmpty() ? "raiz do projeto" : dir) : String.valueOf(Path.of(file).getParent());
+        String where = where(file);
         Entry entry = entries.get(file);
         if (entry == null) {
             setHeader(name, where, null, null, "");
@@ -433,7 +539,7 @@ public final class DiffWindow {
                 if (p.binary()) {
                     showMessage("Arquivo binário: o git não mostra as linhas.");
                 } else {
-                    diffView.setRows(p.rows(), entry.spans());
+                    diffView.setRows(p.rows(), entry.spans(), entry.blocks());
                     ((CardLayout) body.getLayout()).show(body, "diff");
                 }
             }
@@ -614,8 +720,13 @@ public final class DiffWindow {
                                                       boolean selected, boolean focused) {
             if (value instanceof Group g) {
                 group.setText((g.expanded() ? "▾  " : "▸  ") + g.label() + "  (" + g.count() + ")");
-                group.setToolTipText(g.expanded() ? "Recolher os arquivos " + g.label()
-                        : "Mostrar os arquivos " + g.label() + " (anotações que geralmente não vão para o repositório)");
+                if (g.label().equals(MD_GROUP)) {
+                    group.setToolTipText(g.expanded() ? "Recolher os arquivos .md"
+                            : "Mostrar os arquivos .md (anotações que geralmente não vão para o repositório)");
+                } else {
+                    group.setToolTipText("<html>Tudo o que está pendente neste repositório, inclusive"
+                            + "<br>mudanças feitas fora desta sessão (à mão ou por outra sessão).</html>");
+                }
                 return group;
             }
             return file.render((String) value, selected);
@@ -643,10 +754,9 @@ public final class DiffWindow {
         }
 
         Component render(String path, boolean selected) {
-            String relative = GitDiff.displayName(path, root);
-            int slash = relative.lastIndexOf('/');
-            name.setText(slash >= 0 ? relative.substring(slash + 1) : relative);
-            dir.setText(slash >= 0 ? relative.substring(0, slash) : " ");
+            name.setText(String.valueOf(Path.of(path).getFileName()));
+            String folder = where(path);
+            dir.setText(folder.equals("raiz do projeto") ? " " : folder);
             name.setForeground(selected ? Color.WHITE : TEXT);
             Entry e = entries.get(path);
             if (e == null) {
