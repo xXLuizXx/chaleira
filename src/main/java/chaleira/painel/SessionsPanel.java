@@ -37,6 +37,8 @@ public class SessionsPanel {
     private static final Color TEXT = new Color(0xF3, 0xEC, 0xE7);
     private static final Color MUTED = new Color(0xB5, 0xA9, 0xA1);
     private static final Color ACCENT = new Color(0xD9, 0x77, 0x57);
+    /** Fundo da pílula "Ver diff" quando o último pedido não mudou arquivos. */
+    private static final Color SUBTLE = new Color(0x3A, 0x31, 0x2C);
     private static final int TEXT_WIDTH = 250;
     private static final int GAP = 8;
 
@@ -211,15 +213,24 @@ public class SessionsPanel {
         return html.append("</div></html>").toString();
     }
 
-    /** Linha embaixo da sessão: pílula "Ver diff" e os nomes dos arquivos; abre a janela de diff. */
+    /**
+     * Linha embaixo da sessão: pílula "Ver diff" e os nomes dos arquivos; abre a janela de diff.
+     * Se o último pedido não mudou nada, a pílula fica discreta (cinza): ainda abre os repositórios.
+     */
     private JPanel filesRow(SessionInfo s, String summary) {
+        List<String> edited = s.editedFiles();
         Runnable open = () -> {
             hide();
-            List<String> edited = s.editedFiles();
-            DiffWindow.open(s, edited.get(edited.size() - 1), window.getOwner(), anchor);
+            DiffWindow.open(s, edited.isEmpty() ? null : edited.get(edited.size() - 1), window.getOwner(), anchor);
         };
-        Pill pill = new Pill("± Ver diff", ACCENT, Color.WHITE).onClick(open);
-        pill.setToolTipText("Ver o diff dos arquivos que a sessão editou");
+        Pill pill;
+        if (edited.isEmpty()) {
+            pill = new Pill("± Ver diff", SUBTLE, MUTED).onClick(open);
+            pill.setToolTipText("O último pedido não mudou arquivos. Ver o que está pendente nos repositórios que a sessão mexeu");
+        } else {
+            pill = new Pill("± Ver diff", ACCENT, Color.WHITE).onClick(open);
+            pill.setToolTipText("Ver o que a sessão mudou no último pedido e o que está pendente nos repositórios dela");
+        }
         JLabel names = new JLabel(summary);
         names.setForeground(MUTED);
         names.setFont(names.getFont().deriveFont(Font.PLAIN, 11.5f));
@@ -241,10 +252,15 @@ public class SessionsPanel {
         return row;
     }
 
-    /** Os nomes dos arquivos editados (os dois mais recentes e a contagem do resto), ou null se nenhum. */
+    /**
+     * Os nomes dos arquivos mudados no último pedido (os dois mais recentes e a contagem do resto).
+     * Se o pedido não mudou nada, mas a sessão já mexeu em repositórios, diz isso. Null se não
+     * houver nem arquivos nem repositórios.
+     */
     static String filesSummary(SessionInfo s) {
+        if (!s.hasDiff()) return null;
         List<String> edited = s.editedFiles();
-        if (edited.isEmpty()) return null;
+        if (edited.isEmpty()) return "nada mudou neste pedido";
         StringBuilder names = new StringBuilder();
         int shown = 0;
         // Os mais recentes primeiro (no arquivo de estado eles ficam no fim)

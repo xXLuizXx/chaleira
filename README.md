@@ -33,16 +33,22 @@ Com várias sessões abertas, ela mostra a mais urgente: **esperando > trabalhan
 
 ## Ver o que a sessão mudou
 
-Clique em **± Ver diff** no painel. Junto da chaleira, abre a lista dos arquivos que a sessão editou e o diff de cada um desde o último commit:
+Clique em **± Ver diff** no painel. Junto da chaleira, abre a lista dos arquivos que a sessão mudou **no seu último pedido** e o diff de cada um desde o último commit:
 
 - cores por linguagem (Java, Python, JavaScript, JSON, shell, XML, YAML, Markdown e muitas outras), numeração das linhas e contagem `+N −M`;
+- o arquivo inteiro, com setinhas na margem para abrir e recolher classes, métodos e outros blocos, como nos IDEs: os blocos com mudança abrem abertos e os sem mudança, recolhidos (em linguagens sem blocos, como texto e Markdown, os trechos sem mudança viram "⋯ N linhas sem mudança");
+- o texto se seleciona com o mouse e se copia com Ctrl+C ou pelo clique direito;
+- a cada pedido novo, a lista começa do zero: depois de pedir uma mudança num service e depois outra num controller, o topo mostra só o controller;
 - arquivos já commitados não aparecem; anotações `.md` ficam recolhidas no fim da lista (clique em "▸ .md" para ver);
+- a lista mostra o que a sessão mudou, editando ou por comandos (por exemplo `git apply mudanca.diff`, `cp` ou `sed -i`): conta o arquivo que mudou enquanto o comando dela rodava;
+- embaixo, cada repositório onde a sessão mexeu (neste pedido ou antes) ganha um grupo recolhido com o nome dele ("▸ meu-projeto"), com tudo o que está pendente ali, inclusive o que você editou à mão ou outra sessão mudou; os repositórios do último pedido vêm primeiro;
+- se o último pedido não mudou arquivos, a pílula "± Ver diff" fica cinza e abre só os grupos dos repositórios;
 - texto maior ou menor com A− e A+ (ou Ctrl + roda do mouse); a janela arrasta pelo cabeçalho e maximiza no ⤢;
 - um arquivo fora de um repositório git aparece inteiro.
 
 Precisa do `git`. Fecha no ✕, com Esc ou clicando fora.
 
-<p align="center"><img src="docs/imagens/diff.png" alt="Janela de diff da Chaleira mostrando as mudanças num arquivo Java, com cores por linguagem, numeração das linhas e a lista de arquivos editados ao lado" width="800"></p>
+<p align="center"><img src="docs/imagens/diff.png" alt="Janela de diff da Chaleira mostrando as mudanças num arquivo Java, com cores por linguagem, numeração das linhas, os métodos sem mudança recolhidos e, ao lado, os arquivos mudados no último pedido e o grupo do repositório" width="800"></p>
 
 ## Requisitos
 
@@ -80,7 +86,7 @@ No Wayland, a extensão só passa a valer depois de **sair e entrar de novo na s
 
 ```
 sessão do Claude Code
-   │  hooks: UserPromptSubmit, PostToolUse, Stop, Notification, SessionEnd
+   │  hooks: UserPromptSubmit, PreToolUse, PostToolUse, PostToolUseFailure, Stop, Notification, SessionEnd
    ▼
 hooks/chaleira.py  ──grava──▶  ~/.claude/chaleira-state/<session_id>   (um JSON por sessão)
                                          │  lido a cada 500 ms
@@ -88,7 +94,7 @@ hooks/chaleira.py  ──grava──▶  ~/.claude/chaleira-state/<session_id>  
                                      Chaleira
 ```
 
-Tudo fica no seu computador. O arquivo de cada sessão guarda o estado, a pasta, o IDE, o primeiro e o último pedido e a lista dos arquivos que ela editou, para mostrar no painel. Ele também guarda o número do processo do Claude Code, para a Chaleira saber se a sessão ainda existe. O arquivo é apagado quando a sessão termina.
+Tudo fica no seu computador. O arquivo de cada sessão guarda o estado, a pasta, o IDE, o primeiro e o último pedido, a lista dos arquivos que ela mudou no último pedido e os repositórios git em que ela mexeu, para mostrar no painel. Ele também guarda o número do processo do Claude Code, para a Chaleira saber se a sessão ainda existe. O arquivo é apagado quando a sessão termina.
 
 **Por que uma extensão do GNOME?** No Wayland, um programa não pode trazer para a frente a janela de outro. Só código dentro do próprio GNOME pode. A extensão faz só isso.
 

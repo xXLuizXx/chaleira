@@ -7,7 +7,11 @@ import java.util.List;
 
 /**
  * Desenha as linhas de um diff: números da linha antiga e da nova, o sinal e o texto, com o
- * fundo verde ou vermelho ocupando a linha inteira. Linhas compridas quebram na coluna
+ * fundo verde ou vermelho ocupando a linha inteira. Os blocos do código ({@link Blocks}: classes,
+ * métodos, imports…) ganham uma setinha na margem para abrir e recolher, como nos IDEs; os sem
+ * mudança começam recolhidos, com um "…}" depois da primeira linha. Linguagem sem blocos: os trechos
+ * compridos sem mudança ficam recolhidos ({@link Folds}) e abrem com um clique. O texto se seleciona com o mouse (dois cliques
+ * pegam a palavra, Shift + clique estende) e se copia com Ctrl+C ou pelo clique direito. Linhas compridas quebram na coluna
  * {@link #WRAP_COLUMN}, como num editor (de preferência num espaço), e continuam alinhadas depois
  * da numeração; o número só aparece na primeira parte. Janela mais estreita que isso: rola na
  * horizontal. Com a quebra desligada (janela maximizada), as linhas aparecem inteiras. O texto ganha cores por linguagem ({@link Syntax}). Desenha só o que
@@ -49,14 +53,43 @@ final class DiffView extends JComponent implements Scrollable {
     /** Coluna onde as linhas quebram, independente do tamanho da janela (decisão do usuário). */
     static final int WRAP_COLUMN = 120;
 
-    /** Um pedaço desenhado numa linha da tela: a linha do diff e o trecho do texto dela. */
-    private record Visual(int row, int start, int end, boolean first) {
+    private static final Color SELECTION = new Color(0x3A, 0x6E, 0xA5, 110);
+
+    private static final Color PLACEHOLDER_BG = new Color(0x3A, 0x31, 0x2C);
+
+    /**
+     * Um pedaço desenhado numa linha da tela: a linha do diff e o trecho [start, end) do texto dela;
+     * ou, com {@code fold}, a linha de um trecho recolhido (row = -1). {@code block} é o bloco que
+     * começa nesta linha do diff (a setinha vai no primeiro pedaço) e {@code collapsed} diz se ele está
+     * recolhido (o "{…}" vai depois do último pedaço).
+     */
+    private record Visual(int row, int start, int end, boolean first, boolean last, Folds.Fold fold,
+                          Blocks.Block block, boolean collapsed) {
+        Visual(int row, int start, int end, boolean first, Folds.Fold fold) {
+            this(row, start, end, first, true, fold, null, false);
+        }
+    }
+
+    /** Um ponto do texto: a linha da tela e a posição no texto da linha do diff (não no pedaço). */
+    private record Pos(int visual, int col) implements Comparable<Pos> {
+        @Override
+        public int compareTo(Pos o) {
+            return visual != o.visual ? Integer.compare(visual, o.visual) : Integer.compare(col, o.col);
+        }
     }
 
     private List<DiffLines.Row> rows = List.of();
     private List<String> texts = List.of();
     private List<List<Syntax.Span>> spans = List.of();
     private List<Visual> visuals = List.of();
+    /** Sem blocos (linguagem sem analisador): os trechos sem mudança que o usuário abriu (pelo id). */
+    private final java.util.Set<Integer> expanded = new java.util.HashSet<>();
+    /** Os blocos do código ({@link Blocks}); vazio = recolhe por trechos sem mudança ({@link Folds}). */
+    private List<Blocks.Block> blocks = List.of();
+    /** Os blocos recolhidos agora (pelo id). Ao trocar de arquivo, voltam os sem mudança. */
+    private final java.util.Set<Integer> collapsed = new java.util.HashSet<>();
+    /** Seleção: de onde o mouse começou até onde está; null = nada selecionado. */
+    private Pos anchor, caret;
     private final String family;
     private Font font, italic;
     private int lineHeight, charWidth, ascent, numberWidth;
@@ -68,7 +101,11 @@ final class DiffView extends JComponent implements Scrollable {
         family = monospacedFamily();
         setOpaque(true);
         setBackground(BG);
+        setFocusable(true);
+        setAutoscrolls(true);   // arrastar além da borda rola
         applyFont(fontSize);
+        installMouse();
+        installMenu();
     }
 
     int fontSize() {
@@ -98,11 +135,23 @@ final class DiffView extends JComponent implements Scrollable {
         charWidth = Math.max(1, fm.charWidth('m'));
     }
 
-    /** @param spans as cores de cada linha ({@link Syntax#highlight}), na mesma ordem das linhas */
+    /** Sem blocos: recolhe por trechos sem mudança. */
     void setRows(List<DiffLines.Row> rows, List<List<Syntax.Span>> spans) {
+        setRows(rows, spans, List.of());
+    }
+
+    /**
+     * @param spans  as cores de cada linha ({@link Syntax#highlight}), na mesma ordem das linhas
+     * @param blocks os blocos do código ({@link Blocks#of}); vazio = recolhe por trechos sem mudança
+     */
+    void setRows(List<DiffLines.Row> rows, List<List<Syntax.Span>> spans, List<Blocks.Block> blocks) {
         this.rows = rows;
         this.texts = rows.stream().map(DiffLines.Row::text).toList();
         this.spans = spans.size() == rows.size() ? spans : java.util.Collections.nCopies(rows.size(), List.of());
+        this.blocks = blocks;
+        expanded.clear();
+        collapsed.clear();
+        collapsed.addAll(Blocks.collapsedAtStart(blocks));
         updateNumberWidth();
         rewrap();
         scrollRectToVisible(new Rectangle(0, 0, 1, 1));
@@ -115,33 +164,89 @@ final class DiffView extends JComponent implements Scrollable {
     }
 
     private int gutterWidth() {
-        return 2 * numberWidth + 2 * charWidth;   // dois números + coluna do sinal
+        return 2 * numberWidth + foldColumn() + 2 * charWidth;   // dois números + setinhas + coluna do sinal
+    }
+
+    /** Largura da coluna das setinhas dos blocos (zero sem blocos). */
+    private int foldColumn() {
+        return blocks.isEmpty() ? 0 : 2 * charWidth;
+    }
+
+    /** Onde vai o sinal (+, −, ↪, ⋯). */
+    private int signX() {
+        return 2 * numberWidth + foldColumn() + charWidth / 2;
     }
 
     // ---------- quebra de linha ----------
 
-    /** Linhas ou fonte mudaram: refaz os pedaços e avisa o scroll do tamanho novo. */
+    /**
+     * Linhas, fonte ou trechos abertos mudaram: refaz os pedaços e avisa o scroll do tamanho novo.
+     * A seleção é desfeita, porque as linhas da tela mudam de lugar.
+     */
     private void rewrap() {
         int columns = wrapEnabled ? WRAP_COLUMN : Integer.MAX_VALUE;
         int widest = 0;
         List<Visual> out = new ArrayList<>();
-        for (int i = 0; i < rows.size(); i++) {
-            DiffLines.Kind kind = rows.get(i).kind();
-            if (kind == DiffLines.Kind.HUNK || kind == DiffLines.Kind.NOTE) {
-                out.add(new Visual(i, 0, texts.get(i).length(), true));
+        if (!blocks.isEmpty()) {
+            for (Blocks.Shown s : Blocks.visible(rows, blocks, collapsed)) {
+                int i = s.row();
+                String ph = s.collapsed() ? placeholder(texts.get(s.block().end())) : "";
+                if (rows.get(i).kind() == DiffLines.Kind.NOTE) {
+                    out.add(new Visual(i, 0, texts.get(i).length(), true, null));
+                    widest = Math.max(widest, Math.min(texts.get(i).length(), columns));
+                    continue;
+                }
+                List<int[]> parts = wrap(texts.get(i), columns);
+                for (int p = 0; p < parts.size(); p++) {
+                    boolean last = p == parts.size() - 1;
+                    out.add(new Visual(i, parts.get(p)[0], parts.get(p)[1], p == 0, last, null, s.block(), s.collapsed()));
+                    int width = parts.get(p)[1] - parts.get(p)[0] + (last && s.collapsed() ? ph.length() + 2 : 0);
+                    widest = Math.max(widest, width);
+                }
+            }
+            visuals = out;
+            widestColumns = widest;
+            anchor = caret = null;
+            revalidate();
+            repaint();
+            return;
+        }
+        for (Object item : Folds.visible(rows, expanded)) {
+            if (item instanceof Folds.Fold fold) {
+                out.add(new Visual(-1, 0, 0, true, fold));
+                widest = Math.max(widest, foldText(fold).length());
+                continue;
+            }
+            int i = (Integer) item;
+            if (rows.get(i).kind() == DiffLines.Kind.NOTE) {
+                out.add(new Visual(i, 0, texts.get(i).length(), true, null));
                 widest = Math.max(widest, Math.min(texts.get(i).length(), columns));
                 continue;
             }
             List<int[]> parts = wrap(texts.get(i), columns);
             for (int p = 0; p < parts.size(); p++) {
-                out.add(new Visual(i, parts.get(p)[0], parts.get(p)[1], p == 0));
+                out.add(new Visual(i, parts.get(p)[0], parts.get(p)[1], p == 0, null));
                 widest = Math.max(widest, parts.get(p)[1] - parts.get(p)[0]);
             }
         }
         visuals = out;
         widestColumns = widest;
+        anchor = caret = null;
         revalidate();
         repaint();
+    }
+
+    /**
+     * O que aparece depois da linha de um bloco recolhido: "…" e o fecho do bloco quando ele é curto
+     * ("}" vira "…}", como o {...} dos IDEs); senão só "…".
+     */
+    static String placeholder(String endLine) {
+        String end = endLine.strip();
+        return end.length() <= 4 ? "…" + end : "…";
+    }
+
+    static String foldText(Folds.Fold fold) {
+        return fold.count() + (fold.count() == 1 ? " linha sem mudança" : " linhas sem mudança") + "  ·  clique para mostrar";
     }
 
     /**
@@ -188,11 +293,20 @@ final class DiffView extends JComponent implements Scrollable {
         int gutter = gutterWidth();
         int first = Math.max(0, clip.y / lineHeight);
         int last = Math.min(visuals.size() - 1, (clip.y + clip.height) / lineHeight);
+        Pos[] sel = selection();
         for (int i = first; i <= last; i++) {
             Visual v = visuals.get(i);
+            int y = i * lineHeight;
+            if (v.fold() != null) {
+                g2.setColor(HUNK_BG);
+                g2.fillRect(clip.x, y, clip.width, lineHeight);
+                g2.setColor(HUNK_TEXT);
+                g2.drawString("⋯", signX(), y + ascent);
+                g2.drawString(foldText(v.fold()), gutter + PAD, y + ascent);
+                continue;
+            }
             DiffLines.Row r = rows.get(v.row());
             String text = texts.get(v.row());
-            int y = i * lineHeight;
             Color bg = switch (r.kind()) {
                 case ADDED -> ADDED_BG;
                 case REMOVED -> REMOVED_BG;
@@ -211,11 +325,7 @@ final class DiffView extends JComponent implements Scrollable {
             g2.fillRect(0, y, gutter, lineHeight);
 
             int baseline = y + ascent;
-            if (r.kind() == DiffLines.Kind.HUNK) {
-                g2.setColor(HUNK_TEXT);
-                g2.drawString(text.isEmpty() ? "⋯" : "⋯  " + text, PAD, baseline);
-                continue;
-            }
+            paintSelection(g2, sel, i, v, gutter + PAD, y);
             if (r.kind() == DiffLines.Kind.NOTE) {
                 g2.setColor(GUTTER_TEXT);
                 g2.drawString(text, gutter + PAD, baseline);
@@ -227,15 +337,278 @@ final class DiffView extends JComponent implements Scrollable {
                 drawRight(g2, r.newLine(), 2 * numberWidth - PAD, baseline);
                 if (r.kind() == DiffLines.Kind.ADDED || r.kind() == DiffLines.Kind.REMOVED) {
                     g2.setColor(r.kind() == DiffLines.Kind.ADDED ? ADDED_SIGN : REMOVED_SIGN);
-                    g2.drawString(r.kind() == DiffLines.Kind.ADDED ? "+" : "−", 2 * numberWidth + charWidth / 2, baseline);
+                    g2.drawString(r.kind() == DiffLines.Kind.ADDED ? "+" : "−", signX(), baseline);
                 }
+                if (v.block() != null) paintChevron(g2, y, v.collapsed());
             } else {
                 g2.setColor(GUTTER_TEXT);
-                g2.drawString("↪", 2 * numberWidth + charWidth / 2, baseline);   // continuação
+                g2.drawString("↪", signX(), baseline);   // continuação
             }
             drawColored(g2, v, text, spans.get(v.row()), gutter + PAD, baseline);
+            if (v.last() && v.collapsed()) paintPlaceholder(g2, v, gutter + PAD, y, baseline);
         }
         g2.dispose();
+    }
+
+    /** A setinha do bloco na margem: › recolhido, ⌄ aberto (desenhada, para não depender da fonte). */
+    private void paintChevron(Graphics2D g, int y, boolean isCollapsed) {
+        Graphics2D g2 = (Graphics2D) g.create();
+        g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+        g2.setColor(GUTTER_TEXT);
+        g2.setStroke(new BasicStroke(1.6f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+        float cx = 2 * numberWidth + foldColumn() / 2f, cy = y + lineHeight / 2f;
+        float s = Math.max(2.5f, charWidth * 0.32f);
+        java.awt.geom.Path2D.Float p = new java.awt.geom.Path2D.Float();
+        if (isCollapsed) {
+            p.moveTo(cx - s / 2, cy - s);
+            p.lineTo(cx + s / 2, cy);
+            p.lineTo(cx - s / 2, cy + s);
+        } else {
+            p.moveTo(cx - s, cy - s / 2);
+            p.lineTo(cx, cy + s / 2);
+            p.lineTo(cx + s, cy - s / 2);
+        }
+        g2.draw(p);
+        g2.dispose();
+    }
+
+    /** O "…}" depois da linha de um bloco recolhido, num fundo arredondado, como nos IDEs. */
+    private void paintPlaceholder(Graphics2D g, Visual v, int x0, int y, int baseline) {
+        String ph = placeholder(texts.get(v.block().end()));
+        Rectangle box = placeholderBox(v, x0, y, ph);
+        Graphics2D g2 = (Graphics2D) g.create();
+        g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+        g2.setColor(PLACEHOLDER_BG);
+        g2.fillRoundRect(box.x, box.y, box.width, box.height, 8, 8);
+        g2.setColor(HUNK_TEXT);
+        g2.setFont(font);
+        g2.drawString(ph, box.x + charWidth / 2, baseline);
+        g2.dispose();
+    }
+
+    private Rectangle placeholderBox(Visual v, int x0, int y, String ph) {
+        int x = x0 + (v.end() - v.start()) * charWidth + charWidth / 2;
+        return new Rectangle(x, y + 2, (ph.length() + 1) * charWidth, lineHeight - 4);
+    }
+
+    /** O bloco que o clique em (x, y) abre ou recolhe (na setinha ou no "…}"), ou null. */
+    private Blocks.Block blockAt(int x, int y) {
+        int i = y / lineHeight;
+        if (y < 0 || i >= visuals.size()) return null;
+        Visual v = visuals.get(i);
+        if (v.block() == null) return null;
+        int col0 = 2 * numberWidth;
+        if (v.first() && x >= col0 && x < col0 + foldColumn()) return v.block();
+        if (v.last() && v.collapsed()) {
+            Rectangle box = placeholderBox(v, gutterWidth() + PAD, i * lineHeight, placeholder(texts.get(v.block().end())));
+            if (x >= box.x && x <= box.x + box.width) return v.block();
+        }
+        return null;
+    }
+
+    // ---------- seleção, cópia e trechos recolhidos ----------
+
+    /** O começo e o fim da seleção, em ordem; null se não há nada selecionado. */
+    private Pos[] selection() {
+        if (anchor == null || caret == null || anchor.equals(caret)) return null;
+        return anchor.compareTo(caret) < 0 ? new Pos[]{anchor, caret} : new Pos[]{caret, anchor};
+    }
+
+    /** O trecho [de, até) do texto da linha selecionado nesta linha da tela, ou null. */
+    private static int[] selectedPart(Pos[] sel, int i, Visual v) {
+        if (sel == null || v.fold() != null || i < sel[0].visual() || i > sel[1].visual()) return null;
+        int from = i == sel[0].visual() ? Math.max(v.start(), sel[0].col()) : v.start();
+        int to = i == sel[1].visual() ? Math.min(v.end(), sel[1].col()) : v.end();
+        return new int[]{Math.min(from, to), to};
+    }
+
+    private void paintSelection(Graphics2D g2, Pos[] sel, int i, Visual v, int x0, int y) {
+        int[] part = selectedPart(sel, i, v);
+        if (part == null) return;
+        int x1 = x0 + (part[0] - v.start()) * charWidth;
+        int x2 = x0 + (part[1] - v.start()) * charWidth;
+        if (i < sel[1].visual()) x2 += charWidth / 2;   // a quebra de linha também vai junto
+        g2.setColor(SELECTION);
+        g2.fillRect(x1, y, Math.max(0, x2 - x1), lineHeight);
+    }
+
+    /** O ponto do texto debaixo do mouse (fora das linhas, o começo ou o fim). */
+    private Pos posAt(Point p) {
+        if (visuals.isEmpty()) return null;
+        if (p.y < 0) return new Pos(0, visuals.get(0).start());
+        int i = p.y / lineHeight;
+        if (i >= visuals.size()) {
+            Visual last = visuals.get(visuals.size() - 1);
+            return new Pos(visuals.size() - 1, last.end());
+        }
+        Visual v = visuals.get(i);
+        int col = Math.round((p.x - gutterWidth() - PAD) / (float) charWidth);
+        return new Pos(i, v.start() + Math.max(0, Math.min(v.end() - v.start(), col)));
+    }
+
+    /**
+     * O texto selecionado, como aparece na tela, sem os números e os sinais. As partes de uma linha
+     * quebrada voltam a ser uma linha só; os trechos recolhidos e as notas do git ficam de fora.
+     */
+    String selectedText() {
+        Pos[] sel = selection();
+        if (sel == null) return "";
+        StringBuilder out = new StringBuilder();
+        int lastRow = -1;
+        for (int i = sel[0].visual(); i <= sel[1].visual(); i++) {
+            Visual v = visuals.get(i);
+            int[] part = selectedPart(sel, i, v);
+            if (part == null || rows.get(v.row()).kind() == DiffLines.Kind.NOTE) continue;
+            if (lastRow >= 0 && v.row() != lastRow) out.append('\n');
+            out.append(texts.get(v.row()), part[0], part[1]);
+            lastRow = v.row();   // terminar no começo da linha seguinte leva a quebra de linha junto
+        }
+        return out.toString();
+    }
+
+    void selectAll() {
+        if (visuals.isEmpty()) return;
+        Visual last = visuals.get(visuals.size() - 1);
+        anchor = new Pos(0, visuals.get(0).start());
+        caret = new Pos(visuals.size() - 1, last.end());
+        repaint();
+    }
+
+    /** Copia a seleção para a área de transferência (Ctrl+C, menu Copiar). */
+    void copy() {
+        String text = selectedText();
+        if (text.isEmpty()) return;
+        getToolkit().getSystemClipboard().setContents(new java.awt.datatransfer.StringSelection(text), null);
+    }
+
+    /** No Linux, o texto selecionado também cola com o botão do meio, como em qualquer programa. */
+    private void offerPrimarySelection() {
+        java.awt.datatransfer.Clipboard primary = getToolkit().getSystemSelection();
+        String text = selectedText();
+        if (primary != null && !text.isEmpty()) {
+            primary.setContents(new java.awt.datatransfer.StringSelection(text), null);
+        }
+    }
+
+    /** Dois cliques: seleciona a palavra (letras, números e _) debaixo do mouse. */
+    private void selectWord(Pos p) {
+        Visual v = visuals.get(p.visual());
+        if (v.fold() != null) return;
+        String text = texts.get(v.row());
+        int from = p.col(), to = p.col();
+        while (from > v.start() && isWordChar(text.charAt(from - 1))) from--;
+        while (to < v.end() && isWordChar(text.charAt(to))) to++;
+        anchor = new Pos(p.visual(), from);
+        caret = new Pos(p.visual(), to);
+    }
+
+    private static boolean isWordChar(char c) {
+        return Character.isLetterOrDigit(c) || c == '_';
+    }
+
+    private void installMouse() {
+        java.awt.event.MouseAdapter mouse = new java.awt.event.MouseAdapter() {
+            @Override
+            public void mousePressed(java.awt.event.MouseEvent e) {
+                requestFocusInWindow();
+                if (!SwingUtilities.isLeftMouseButton(e)) return;
+                Blocks.Block block = blockAt(e.getX(), e.getY());
+                if (block != null) {
+                    if (!collapsed.remove(block.start())) collapsed.add(block.start());   // abre ou recolhe
+                    rewrap();
+                    return;
+                }
+                Pos p = posAt(e.getPoint());
+                if (p == null) return;
+                Visual v = visuals.get(p.visual());
+                if (v.fold() != null && e.getY() >= 0 && e.getY() < visuals.size() * lineHeight) {
+                    expanded.add(v.fold().id());   // abre o trecho recolhido
+                    rewrap();
+                    return;
+                }
+                if (e.getClickCount() == 2) {
+                    selectWord(p);
+                } else if (e.isShiftDown() && anchor != null) {
+                    caret = p;
+                } else {
+                    anchor = caret = p;
+                }
+                repaint();
+            }
+
+            @Override
+            public void mouseDragged(java.awt.event.MouseEvent e) {
+                if (anchor == null || !SwingUtilities.isLeftMouseButton(e)) return;
+                caret = posAt(e.getPoint());
+                scrollRectToVisible(new Rectangle(e.getX(), e.getY(), 1, 1));
+                repaint();
+            }
+
+            @Override
+            public void mouseReleased(java.awt.event.MouseEvent e) {
+                if (SwingUtilities.isLeftMouseButton(e)) offerPrimarySelection();
+            }
+
+            @Override
+            public void mouseMoved(java.awt.event.MouseEvent e) {
+                int i = e.getY() / lineHeight;
+                boolean onFold = i >= 0 && i < visuals.size() && visuals.get(i).fold() != null
+                        || blockAt(e.getX(), e.getY()) != null;
+                setCursor(Cursor.getPredefinedCursor(onFold ? Cursor.HAND_CURSOR : Cursor.TEXT_CURSOR));
+            }
+        };
+        addMouseListener(mouse);
+        addMouseMotionListener(mouse);
+
+        // Atalhos com o foco no diff (o clique no diff traz o foco para cá)
+        int ctrl = java.awt.event.InputEvent.CTRL_DOWN_MASK;
+        bind(KeyStroke.getKeyStroke(java.awt.event.KeyEvent.VK_C, ctrl), "chaleira-copiar", this::copy);
+        bind(KeyStroke.getKeyStroke(java.awt.event.KeyEvent.VK_INSERT, ctrl), "chaleira-copiar", this::copy);
+        bind(KeyStroke.getKeyStroke(java.awt.event.KeyEvent.VK_A, ctrl), "chaleira-tudo", this::selectAll);
+    }
+
+    private void bind(KeyStroke key, String name, Runnable action) {
+        getInputMap(WHEN_FOCUSED).put(key, name);
+        getActionMap().put(name, new AbstractAction() {
+            @Override
+            public void actionPerformed(java.awt.event.ActionEvent e) {
+                action.run();
+            }
+        });
+    }
+
+    /** Clique direito: Copiar e Selecionar tudo, no visual escuro do popup. */
+    private void installMenu() {
+        JPopupMenu menu = new JPopupMenu();
+        menu.setBackground(GUTTER);
+        menu.setBorder(BorderFactory.createLineBorder(new Color(0x3A, 0x31, 0x2C)));
+        JMenuItem copyItem = menuItem("Copiar", "Ctrl+C", this::copy);
+        menu.add(copyItem);
+        menu.add(menuItem("Selecionar tudo", "Ctrl+A", this::selectAll));
+        menu.addPopupMenuListener(new javax.swing.event.PopupMenuListener() {
+            @Override
+            public void popupMenuWillBecomeVisible(javax.swing.event.PopupMenuEvent e) {
+                copyItem.setEnabled(selection() != null);
+            }
+
+            @Override
+            public void popupMenuWillBecomeInvisible(javax.swing.event.PopupMenuEvent e) {
+            }
+
+            @Override
+            public void popupMenuCanceled(javax.swing.event.PopupMenuEvent e) {
+            }
+        });
+        setComponentPopupMenu(menu);
+    }
+
+    private static JMenuItem menuItem(String text, String shortcut, Runnable action) {
+        JMenuItem item = new JMenuItem("<html>" + text + "&nbsp;&nbsp;&nbsp;<font color='#7A6F68'>" + shortcut + "</font></html>");
+        item.setBackground(GUTTER);
+        item.setForeground(TEXT);
+        item.setBorder(BorderFactory.createEmptyBorder(6, 10, 6, 14));
+        item.addActionListener(e -> action.run());
+        return item;
     }
 
     /** O trecho [start, end) da linha, cada pedaço com a cor da sua categoria (comentário em itálico). */

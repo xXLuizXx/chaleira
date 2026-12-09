@@ -156,6 +156,20 @@ class StateReaderTest {
         assertNull(s.rootPath());
         assertFalse(s.chatActive());
         assertEquals(List.of(), s.editedFiles());
+        assertEquals(List.of(), s.repos());
+        assertFalse(s.hasDiff());
+    }
+
+    @Test
+    void leOsRepositoriosCitados(@TempDir Path tmp) throws IOException {
+        Files.writeString(tmp.resolve("s1"), """
+                {"state": "done", "repos": ["/home/x/outro-repo", 7, "/home/x/meu-projeto"]}
+                """);
+
+        SessionInfo s = new StateReader(tmp).readAll().get(0);
+
+        assertEquals(List.of("/home/x/outro-repo", "/home/x/meu-projeto"), s.repos());
+        assertTrue(s.hasDiff());
     }
 
     @Test

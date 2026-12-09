@@ -47,6 +47,29 @@ class DiffViewTest {
     }
 
     @Test
+    void copiarTudoDevolveOTextoSemNumerosNemSinais() {
+        String comprida = "x".repeat(150);   // quebra na coluna 120, mas volta inteira na cópia
+        List<DiffLines.Row> rows = List.of(
+                new DiffLines.Row(DiffLines.Kind.HUNK, 0, 0, ""),
+                new DiffLines.Row(DiffLines.Kind.CONTEXT, 1, 1, "class A {"),
+                new DiffLines.Row(DiffLines.Kind.REMOVED, 2, 0, "    int velho;"),
+                new DiffLines.Row(DiffLines.Kind.ADDED, 0, 2, comprida),
+                new DiffLines.Row(DiffLines.Kind.NOTE, 0, 0, "sem quebra de linha no fim do arquivo"));
+        DiffView view = new DiffView(DiffView.DEFAULT_FONT);
+        view.setRows(rows, List.of());
+
+        assertEquals("", view.selectedText());   // nada selecionado
+        view.selectAll();
+        assertEquals("class A {\n    int velho;\n" + comprida, view.selectedText());
+    }
+
+    @Test
+    void textoDoTrechoRecolhido() {
+        assertEquals("1 linha sem mudança  ·  clique para mostrar", DiffView.foldText(new Folds.Fold(0, 1)));
+        assertEquals("12 linhas sem mudança  ·  clique para mostrar", DiffView.foldText(new Folds.Fold(0, 12)));
+    }
+
+    @Test
     void nenhumCaractereSePerde() {
         String texto = "x".repeat(37) + " " + "y".repeat(50) + " fim";
         assertEquals(texto, String.join("", partes(texto, 16)));
