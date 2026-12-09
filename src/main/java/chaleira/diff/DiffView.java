@@ -15,7 +15,8 @@ import java.util.List;
  * {@link #WRAP_COLUMN}, como num editor (de preferência num espaço), e continuam alinhadas depois
  * da numeração; o número só aparece na primeira parte. Janela mais estreita que isso: rola na
  * horizontal. Com a quebra desligada (janela maximizada), as linhas aparecem inteiras. O texto ganha cores por linguagem ({@link Syntax}). Desenha só o que
- * está visível, então um diff grande continua leve.
+ * está visível, então um diff grande continua leve. A busca ({@link #search}, termo achado pela {@link Busca})
+ * destaca as ocorrências e abre o bloco ou trecho recolhido onde está a atual.
  */
 final class DiffView extends JComponent implements Scrollable {
 
@@ -56,6 +57,10 @@ final class DiffView extends JComponent implements Scrollable {
     private static final Color SELECTION = new Color(0x3A, 0x6E, 0xA5, 110);
 
     private static final Color PLACEHOLDER_BG = new Color(0x3A, 0x31, 0x2C);
+    /** Busca: as ocorrências em âmbar translúcido; a atual, laranja forte com contorno. */
+    private static final Color MATCH = new Color(0xC9, 0xA2, 0x27, 80);
+    private static final Color MATCH_CURRENT = new Color(0xE0, 0x8A, 0x3C, 170);
+    private static final Color MATCH_OUTLINE = new Color(0xF2, 0xB0, 0x6A);
 
     /**
      * Um pedaço desenhado numa linha da tela: a linha do diff e o trecho [start, end) do texto dela;
@@ -88,6 +93,18 @@ final class DiffView extends JComponent implements Scrollable {
     private List<Blocks.Block> blocks = List.of();
     /** Os blocos recolhidos agora (pelo id). Ao trocar de arquivo, voltam os sem mudança. */
     private final java.util.Set<Integer> collapsed = new java.util.HashSet<>();
+    /** Busca: o termo procurado ("" = sem busca), as ocorrências (por linha do diff) e a atual (-1 = nenhuma). */
+    private String searchTerm = "";
+    private List<Busca.Ocorrencia> matches = List.of();
+    private int currentMatch = -1;
+    /** As ocorrências de cada linha do diff (índices em {@code matches}), para desenhar rápido. */
+    private java.util.Map<Integer, List<Integer>> matchesByRow = java.util.Map.of();
+    /**
+     * Os blocos e trechos que a busca abriu para mostrar a ocorrência atual. Ao ir para outra, eles
+     * voltam a recolher, para a busca não deixar o arquivo todo aberto; o que o usuário abriu fica.
+     */
+    private final java.util.Set<Integer> openedBySearch = new java.util.HashSet<>();
+    private final java.util.Set<Integer> expandedBySearch = new java.util.HashSet<>();
     /** Seleção: de onde o mouse começou até onde está; null = nada selecionado. */
     private Pos anchor, caret;
     private final String family;
@@ -152,9 +169,212 @@ final class DiffView extends JComponent implements Scrollable {
         expanded.clear();
         collapsed.clear();
         collapsed.addAll(Blocks.collapsedAtStart(blocks));
+        openedBySearch.clear();
+        expandedBySearch.clear();
+        findMatches();
         updateNumberWidth();
         rewrap();
         scrollRectToVisible(new Rectangle(0, 0, 1, 1));
+    }
+
+    // ---------- busca (Ctrl+F) ----------
+
+    /**
+     * Procura o termo no arquivo (inclusive no que está recolhido) e vai até a primeira ocorrência,
+     * abrindo o bloco ou trecho onde ela está. Termo vazio apaga a busca.
+     *
+     * @return quantas ocorrências achou
+     */
+    int search(String term) {
+        searchTerm = term == null ? "" : term;
+        findMatches();
+        if (searchTerm.isEmpty()) {
+            restoreSearchFolds();
+            repaint();
+        } else if (currentMatch >= 0) {
+            revealCurrent();
+        } else {
+            repaint();
+        }
+        return matches.size();
+    }
+
+    /** Vai para a próxima ocorrência (+1) ou a anterior (-1), dando a volta no fim e no começo. */
+    void nextMatch(int direction) {
+        if (matches.isEmpty()) return;
+        currentMatch = Math.floorMod(currentMatch + direction, matches.size());
+        revealCurrent();
+    }
+
+    int matchCount() {
+        return matches.size();
+    }
+
+    /** A ocorrência atual, contando de 0; -1 sem ocorrências. */
+    int currentMatch() {
+        return currentMatch;
+    }
+
+    /** Fecha a busca: apaga os destaques e deixa aberto o trecho onde o usuário parou. */
+    void clearSearch() {
+        searchTerm = "";
+        findMatches();
+        openedBySearch.clear();
+        expandedBySearch.clear();
+        repaint();
+    }
+
+    /** O texto selecionado, se for um pedaço de uma linha só (para começar a busca com ele). */
+    String selectedWord() {
+        String text = selectedText();
+        return text.isBlank() || text.contains("\n") ? "" : text;
+    }
+
+    /** Refaz as ocorrências com o termo atual. As notas do git ("sem quebra de linha…") e os @@ ficam de fora. */
+    private void findMatches() {
+        if (searchTerm.isEmpty() || rows.isEmpty()) {
+            matches = List.of();
+        } else {
+            List<String> searchable = new ArrayList<>(texts.size());
+            for (int i = 0; i < rows.size(); i++) {
+                DiffLines.Kind k = rows.get(i).kind();
+                searchable.add(k == DiffLines.Kind.NOTE || k == DiffLines.Kind.HUNK ? "" : texts.get(i));
+            }
+            matches = List.copyOf(Busca.encontrar(searchable, searchTerm));
+        }
+        java.util.Map<Integer, List<Integer>> byRow = new java.util.HashMap<>();
+        for (int m = 0; m < matches.size(); m++) {
+            byRow.computeIfAbsent(matches.get(m).linha(), k -> new ArrayList<>()).add(m);
+        }
+        matchesByRow = byRow;
+        currentMatch = matches.isEmpty() ? -1 : 0;
+    }
+
+    /**
+     * Mostra a ocorrência atual: abre os blocos (todos os níveis) ou o trecho "⋯ N linhas" que a
+     * escondem, recolhe de novo o que a busca tinha aberto para a anterior e rola até ela.
+     */
+    private void revealCurrent() {
+        Busca.Ocorrencia m = matches.get(currentMatch);
+        int row = m.linha();
+        boolean changed = false;
+        if (!blocks.isEmpty()) {
+            java.util.Set<Integer> needed = new java.util.HashSet<>();
+            blocksHiding(blocks, row, needed);
+            for (java.util.Iterator<Integer> it = openedBySearch.iterator(); it.hasNext(); ) {
+                int id = it.next();
+                if (!needed.contains(id)) {
+                    collapsed.add(id);
+                    it.remove();
+                    changed = true;
+                }
+            }
+            for (int id : needed) {
+                if (collapsed.remove(id)) {
+                    openedBySearch.add(id);
+                    changed = true;
+                }
+            }
+        } else {
+            // Os trechos como seriam sem o que a busca abriu: assim acha o que esconde a linha
+            java.util.Set<Integer> byUser = new java.util.HashSet<>(expanded);
+            byUser.removeAll(expandedBySearch);
+            int needed = -1;
+            for (Object item : Folds.visible(rows, byUser)) {
+                if (item instanceof Folds.Fold f && row >= f.id() && row < f.id() + f.count()) needed = f.id();
+            }
+            for (java.util.Iterator<Integer> it = expandedBySearch.iterator(); it.hasNext(); ) {
+                int id = it.next();
+                if (id != needed) {
+                    expanded.remove(id);
+                    it.remove();
+                    changed = true;
+                }
+            }
+            if (needed >= 0 && !expandedBySearch.contains(needed) && expanded.add(needed)) {
+                expandedBySearch.add(needed);
+                changed = true;
+            }
+        }
+        if (changed) {
+            rewrap();
+            // O tamanho novo precisa valer antes de rolar, senão o scroll para no tamanho antigo
+            Container scroll = SwingUtilities.getAncestorOfClass(JScrollPane.class, this);
+            if (scroll != null) scroll.validate();
+        }
+        Rectangle r = matchBounds(m);
+        if (r != null) {
+            // Um pouco de folga em volta, para a ocorrência não ficar colada na borda
+            r.grow(6 * charWidth, 3 * lineHeight);
+            scrollRectToVisible(r);
+        }
+        repaint();
+    }
+
+    /** Os blocos que escondem a linha: os que começam antes dela e terminam nela ou depois. */
+    private static void blocksHiding(List<Blocks.Block> blocks, int row, java.util.Set<Integer> out) {
+        for (Blocks.Block b : blocks) {
+            if (b.start() < row && row <= b.end()) {
+                out.add(b.start());
+                blocksHiding(b.children(), row, out);
+            }
+        }
+    }
+
+    /** Onde a ocorrência está desenhada agora, ou null se está escondida. */
+    private Rectangle matchBounds(Busca.Ocorrencia m) {
+        int len = Math.max(1, searchTerm.length());
+        for (int i = 0; i < visuals.size(); i++) {
+            Visual v = visuals.get(i);
+            if (v.fold() != null || v.row() != m.linha()) continue;
+            if (m.coluna() < v.end() || v.last()) {
+                int x = gutterWidth() + PAD + (m.coluna() - v.start()) * charWidth;
+                return new Rectangle(x, i * lineHeight, len * charWidth, lineHeight);
+            }
+        }
+        return null;
+    }
+
+    /** A linha do diff aparece na tela (não está dentro de um bloco ou trecho recolhido)? Para os testes. */
+    boolean isRowShown(int row) {
+        for (Visual v : visuals) if (v.fold() == null && v.row() == row) return true;
+        return false;
+    }
+
+    /** Recolhe de novo o que a busca abriu (a busca ficou vazia). */
+    private void restoreSearchFolds() {
+        if (openedBySearch.isEmpty() && expandedBySearch.isEmpty()) return;
+        collapsed.addAll(openedBySearch);
+        expanded.removeAll(expandedBySearch);
+        openedBySearch.clear();
+        expandedBySearch.clear();
+        rewrap();
+    }
+
+    /** O fundo das ocorrências do termo nesta linha da tela (só a parte que cai neste pedaço). */
+    private void paintMatches(Graphics2D g, int i, Visual v, int x0, int y) {
+        List<Integer> here = matchesByRow.get(v.row());
+        if (here == null) return;
+        int len = searchTerm.length();
+        String text = texts.get(v.row());
+        for (int m : here) {
+            int from = Math.max(v.start(), matches.get(m).coluna());
+            int to = Math.min(Math.min(v.end(), text.length()), matches.get(m).coluna() + len);
+            if (from >= to) continue;
+            int x = x0 + (from - v.start()) * charWidth, w = (to - from) * charWidth;
+            if (m == currentMatch) {
+                Graphics2D g2 = (Graphics2D) g.create();
+                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                g2.setColor(MATCH_CURRENT);
+                g2.fillRoundRect(x - 1, y + 1, w + 2, lineHeight - 2, 5, 5);
+                g2.setColor(MATCH_OUTLINE);
+                g2.drawRoundRect(x - 1, y + 1, w + 1, lineHeight - 3, 5, 5);
+                g2.dispose();
+            } else {
+                g.setColor(MATCH);
+                g.fillRect(x, y + 1, w, lineHeight - 2);
+            }
+        }
     }
 
     private void updateNumberWidth() {
@@ -325,6 +545,7 @@ final class DiffView extends JComponent implements Scrollable {
             g2.fillRect(0, y, gutter, lineHeight);
 
             int baseline = y + ascent;
+            if (r.kind() != DiffLines.Kind.NOTE) paintMatches(g2, i, v, gutter + PAD, y);
             paintSelection(g2, sel, i, v, gutter + PAD, y);
             if (r.kind() == DiffLines.Kind.NOTE) {
                 g2.setColor(GUTTER_TEXT);
@@ -515,6 +736,7 @@ final class DiffView extends JComponent implements Scrollable {
                 Blocks.Block block = blockAt(e.getX(), e.getY());
                 if (block != null) {
                     if (!collapsed.remove(block.start())) collapsed.add(block.start());   // abre ou recolhe
+                    openedBySearch.remove(block.start());   // agora quem decide é o usuário
                     rewrap();
                     return;
                 }

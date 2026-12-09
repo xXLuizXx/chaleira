@@ -97,6 +97,10 @@ public final class DiffWindow {
     /** Onde a janela estava antes de maximizar; null = não está maximizada. */
     private Rectangle restoreBounds;
     private final JLabel stats = new JLabel();
+    /** Barra de busca (Ctrl+F), em cima do diff; escondida até ser chamada. */
+    private final JPanel searchBar = new JPanel(new BorderLayout(8, 0));
+    private final JTextField searchField = new JTextField(24);
+    private final JLabel searchCount = new JLabel();
     private String root;
     /** Os arquivos que a sessão mudou no último pedido (o mais recente primeiro); a lista mostra só os com mudança. */
     private List<String> allFiles = List.of();
@@ -145,8 +149,15 @@ public final class DiffWindow {
                 if (to == null || to.getOwner() != dialog) dialog.setVisible(false);
             }
         });
-        key(KeyEvent.VK_ESCAPE, 0, () -> dialog.setVisible(false));
+        // Esc fecha a busca, se estiver aberta; senão, o popup
+        key(KeyEvent.VK_ESCAPE, 0, () -> {
+            if (searchBar.isVisible()) closeSearch();
+            else dialog.setVisible(false);
+        });
         int ctrl = InputEvent.CTRL_DOWN_MASK;
+        key(KeyEvent.VK_F, ctrl, this::openSearch);
+        key(KeyEvent.VK_F3, 0, () -> nextMatch(+1));
+        key(KeyEvent.VK_F3, InputEvent.SHIFT_DOWN_MASK, () -> nextMatch(-1));
         for (int k : new int[]{KeyEvent.VK_EQUALS, KeyEvent.VK_PLUS, KeyEvent.VK_ADD}) key(k, ctrl, () -> zoom(+1));
         for (int k : new int[]{KeyEvent.VK_MINUS, KeyEvent.VK_SUBTRACT}) key(k, ctrl, () -> zoom(-1));
         for (int k : new int[]{KeyEvent.VK_0, KeyEvent.VK_NUMPAD0}) key(k, ctrl, () -> zoom(0));
@@ -246,7 +257,11 @@ public final class DiffWindow {
                 diffScroll.dispatchEvent(SwingUtilities.convertMouseEvent(diffView, e, diffScroll));
             }
         });
-        body.add(diffScroll, "diff");
+        buildSearchBar();
+        JPanel diffPane = new JPanel(new BorderLayout());
+        diffPane.add(searchBar, BorderLayout.NORTH);
+        diffPane.add(diffScroll, BorderLayout.CENTER);
+        body.add(diffPane, "diff");
         body.add(messageBox, "message");
 
         JPanel main = new JPanel(new BorderLayout());
@@ -276,7 +291,121 @@ public final class DiffWindow {
         dialog.setContentPane(content);
     }
 
+    // ---------- busca (Ctrl+F) ----------
+
+    /**
+     * A barra: campo, contador ("3 de 12"), anterior, próxima e fechar. Enter vai para a próxima,
+     * Shift+Enter para a anterior (F3 e Shift+F3 também, de qualquer lugar do popup); Esc fecha.
+     */
+    private void buildSearchBar() {
+        searchField.setBackground(SIDE);
+        searchField.setForeground(TEXT);
+        searchField.setCaretColor(TEXT);
+        searchField.setSelectionColor(new Color(0x3A, 0x6E, 0xA5));
+        searchField.setSelectedTextColor(TEXT);
+        searchField.setFont(searchField.getFont().deriveFont(Font.PLAIN, 13f));
+        searchField.setBorder(new CompoundBorder(BorderFactory.createLineBorder(LINE), new EmptyBorder(4, 8, 4, 8)));
+        searchField.setToolTipText("Enter: próxima · Shift+Enter: anterior · Esc: fechar");
+        searchField.getDocument().addDocumentListener(new javax.swing.event.DocumentListener() {
+            @Override
+            public void insertUpdate(javax.swing.event.DocumentEvent e) {
+                runSearch();
+            }
+
+            @Override
+            public void removeUpdate(javax.swing.event.DocumentEvent e) {
+                runSearch();
+            }
+
+            @Override
+            public void changedUpdate(javax.swing.event.DocumentEvent e) {
+            }
+        });
+        searchField.addActionListener(e -> nextMatch(+1));   // Enter
+        searchField.getInputMap(JComponent.WHEN_FOCUSED).put(
+                KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, InputEvent.SHIFT_DOWN_MASK), "chaleira-anterior");
+        searchField.getActionMap().put("chaleira-anterior", new AbstractAction() {
+            @Override
+            public void actionPerformed(java.awt.event.ActionEvent e) {
+                nextMatch(-1);
+            }
+        });
+        searchCount.setForeground(MUTED);
+        searchCount.setFont(searchCount.getFont().deriveFont(Font.PLAIN, 12f));
+
+        Pill previous = new Pill("↑", LINE, TEXT).onClick(() -> nextMatch(-1));
+        previous.setToolTipText("Anterior (Shift+Enter ou Shift+F3)");
+        Pill next = new Pill("↓", LINE, TEXT).onClick(() -> nextMatch(+1));
+        next.setToolTipText("Próxima (Enter ou F3)");
+        Pill close = new Pill("✕", LINE, TEXT).onClick(this::closeSearch);
+        close.setToolTipText("Fechar a busca (Esc)");
+
+        JLabel icon = new JLabel("Buscar");
+        icon.setForeground(MUTED);
+        icon.setFont(icon.getFont().deriveFont(Font.BOLD, 11f));
+        JPanel left = row(icon, searchField, searchCount);
+        JPanel buttons = new JPanel(new GridBagLayout());
+        buttons.setOpaque(false);
+        buttons.add(previous);
+        buttons.add(Box.createHorizontalStrut(4));
+        buttons.add(next);
+        buttons.add(Box.createHorizontalStrut(8));
+        buttons.add(close);
+
+        searchBar.setBackground(HEADER);
+        searchBar.setBorder(new CompoundBorder(new MatteBorder(0, 0, 1, 0, LINE), new EmptyBorder(6, 16, 6, 16)));
+        searchBar.add(left, BorderLayout.CENTER);
+        searchBar.add(buttons, BorderLayout.EAST);
+        searchBar.setVisible(false);
+    }
+
+    /** Ctrl+F: mostra a barra, já com o texto selecionado no diff (se for de uma linha só). */
+    private void openSearch() {
+        String selected = diffView.selectedWord();
+        searchBar.setVisible(true);
+        searchBar.revalidate();
+        if (!selected.isEmpty() && !selected.equals(searchField.getText())) {
+            searchField.setText(selected);   // dispara a busca
+        } else if (!searchField.getText().isEmpty()) {
+            runSearch();
+        }
+        searchField.requestFocusInWindow();
+        searchField.selectAll();
+    }
+
+    private void closeSearch() {
+        if (!searchBar.isVisible()) return;
+        searchBar.setVisible(false);
+        searchBar.revalidate();
+        diffView.clearSearch();
+        diffView.requestFocusInWindow();
+    }
+
+    private void runSearch() {
+        diffView.search(searchField.getText());
+        updateSearchCount();
+    }
+
+    private void nextMatch(int direction) {
+        if (!searchBar.isVisible()) return;
+        diffView.nextMatch(direction);
+        updateSearchCount();
+    }
+
+    private void updateSearchCount() {
+        searchCount.setText(searchCountText(searchField.getText(), diffView.currentMatch(), diffView.matchCount()));
+        searchCount.setForeground(!searchField.getText().isEmpty() && diffView.matchCount() == 0 ? RED : MUTED);
+    }
+
+    /** O texto do contador: "3 de 12", "nenhum resultado", ou nada sem termo. */
+    static String searchCountText(String term, int current, int count) {
+        if (term == null || term.isEmpty()) return "";
+        if (count == 0) return "nenhum resultado";
+        return (current + 1) + " de " + count;
+    }
+
     private void show(SessionInfo s, String file, Rectangle pet) {
+        closeSearch();   // cada abertura começa sem busca
         root = s.rootPath() != null ? s.rootPath() : s.cwd();
         String about = s.firstPrompt() != null ? s.firstPrompt() : (s.project() != null ? s.project() : "sessão");
         subject.setText(shorten(about, 34));
@@ -541,6 +670,7 @@ public final class DiffWindow {
                 } else {
                     diffView.setRows(p.rows(), entry.spans(), entry.blocks());
                     ((CardLayout) body.getLayout()).show(body, "diff");
+                    if (searchBar.isVisible()) runSearch();   // trocou de arquivo: a busca continua no novo
                 }
             }
             case NO_CHANGES -> {

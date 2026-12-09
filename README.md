@@ -38,6 +38,7 @@ Clique em **± Ver diff** no painel. Junto da chaleira, abre a lista dos arquivo
 - cores por linguagem (Java, Python, JavaScript, JSON, shell, XML, YAML, Markdown e muitas outras), numeração das linhas e contagem `+N −M`;
 - o arquivo inteiro, com setinhas na margem para abrir e recolher classes, métodos e outros blocos, como nos IDEs: os blocos com mudança abrem abertos e os sem mudança, recolhidos (em linguagens sem blocos, como texto e Markdown, os trechos sem mudança viram "⋯ N linhas sem mudança");
 - o texto se seleciona com o mouse e se copia com Ctrl+C ou pelo clique direito;
+- **Ctrl+F** busca no arquivo aberto, inclusive dentro dos blocos recolhidos, que abrem sozinhos ao chegar na ocorrência; Enter (ou F3) vai para a próxima, Shift+Enter para a anterior e Esc fecha a busca;
 - a cada pedido novo, a lista começa do zero: depois de pedir uma mudança num service e depois outra num controller, o topo mostra só o controller;
 - arquivos já commitados não aparecem; anotações `.md` ficam recolhidas no fim da lista (clique em "▸ .md" para ver);
 - a lista mostra o que a sessão mudou, editando ou por comandos (por exemplo `git apply mudanca.diff`, `cp` ou `sed -i`): conta o arquivo que mudou enquanto o comando dela rodava;
