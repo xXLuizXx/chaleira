@@ -12,6 +12,13 @@ import static org.junit.jupiter.api.Assertions.*;
 class DiffWindowTest {
 
     @Test
+    void contadorDaBusca() {
+        assertEquals("", DiffWindow.searchCountText("", -1, 0));
+        assertEquals("nenhum resultado", DiffWindow.searchCountText("excluir", -1, 0));
+        assertEquals("3 de 12", DiffWindow.searchCountText("salvar", 2, 12));
+    }
+
+    @Test
     void arquivosSemMudancasSaemDaLista() {
         Map<String, GitDiff.Kind> kinds = Map.of(
                 "/p/novo.txt", NEW_FILE,
