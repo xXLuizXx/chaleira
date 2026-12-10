@@ -36,6 +36,34 @@ class SessionsPanelTest {
         assertEquals("nada mudou neste pedido", SessionsPanel.filesSummary(s));
     }
 
+    static SessionInfo comAnteriores(List<String> files, List<String> previous) {
+        return new SessionInfo("s1", PetState.DONE, "meu-projeto", null, null, Instant.EPOCH,
+                "/home/x/meu-projeto", null, "/home/x/meu-projeto", false, files, List.of(), previous);
+    }
+
+    @Test
+    void pedidoSemMudancaComAnteriorAvisaEMostraODiffAnterior() {
+        SessionInfo s = comAnteriores(List.of(), List.of("/home/x/meu-projeto/a.txt"));
+        assertEquals("nada mudou neste pedido", SessionsPanel.filesSummary(s));
+        assertTrue(SessionsPanel.showsPrevious(s));
+        assertFalse(SessionsPanel.currentClickable(s));
+    }
+
+    @Test
+    void pedidoComMudancaEAnteriorDeixaOsDoisClicaveis() {
+        SessionInfo s = comAnteriores(List.of("/home/x/meu-projeto/b.txt"), List.of("/home/x/meu-projeto/a.txt"));
+        assertEquals("b.txt", SessionsPanel.filesSummary(s));
+        assertTrue(SessionsPanel.showsPrevious(s));
+        assertTrue(SessionsPanel.currentClickable(s));
+    }
+
+    @Test
+    void primeiroPedidoNaoMostraODiffAnterior() {
+        SessionInfo s = comAnteriores(List.of("/home/x/meu-projeto/a.txt"), List.of());
+        assertFalse(SessionsPanel.showsPrevious(s));
+        assertTrue(SessionsPanel.currentClickable(s));
+    }
+
     @Test
     void umArquivoSoSemContagem() {
         assertEquals("a.txt", SessionsPanel.filesSummary(comArquivos(List.of("/home/x/meu-projeto/a.txt"))));

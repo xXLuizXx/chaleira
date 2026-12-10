@@ -294,6 +294,56 @@ class HookTest(unittest.TestCase):
         chaleira.hook("working", {"session_id": "s1", "prompt": "<system-reminder>x</system-reminder>"})
         self.assertEqual(self.estado()["files"], ["/tmp/a.txt"])
 
+    # "prev_files": os arquivos do último pedido que mudou algo, para o "Diff anterior" do painel
+
+    def pedido(self, texto):
+        chaleira.hook("working", {"session_id": "s1", "prompt": texto})
+
+    def test_primeiro_pedido_nao_tem_lista_anterior(self):
+        self.pedido("primeiro")
+        self.editou("Edit", "/tmp/a.txt")
+        self.assertNotIn("prev_files", self.estado())
+
+    def test_pedido_novo_guarda_a_lista_do_anterior(self):
+        self.pedido("muda o a e o b")
+        self.editou("Edit", "/tmp/a.txt")
+        self.editou("Edit", "/tmp/b.txt")
+        self.pedido("gera a descrição do PR")
+        st = self.estado()
+        self.assertNotIn("files", st)
+        self.assertEqual(st["prev_files"], ["/tmp/a.txt", "/tmp/b.txt"])
+
+    def test_pedidos_sem_mudanca_mantem_a_lista_anterior(self):
+        self.pedido("muda o a")
+        self.editou("Edit", "/tmp/a.txt")
+        self.pedido("só uma pergunta")
+        self.pedido("outra pergunta")
+        st = self.estado()
+        self.assertNotIn("files", st)
+        self.assertEqual(st["prev_files"], ["/tmp/a.txt"])
+
+    def test_pedido_com_mudanca_troca_a_lista_anterior(self):
+        self.pedido("muda o a")
+        self.editou("Edit", "/tmp/a.txt")
+        self.pedido("muda o b")
+        self.editou("Edit", "/tmp/b.txt")
+        self.pedido("muda o c")
+        self.assertEqual(self.estado()["prev_files"], ["/tmp/b.txt"])
+        self.editou("Edit", "/tmp/c.txt")
+        st = self.estado()
+        self.assertEqual(st["files"], ["/tmp/c.txt"])
+        self.assertEqual(st["prev_files"], ["/tmp/b.txt"])  # só muda no próximo pedido
+
+    def test_lembrete_do_sistema_nao_mexe_na_lista_anterior(self):
+        self.pedido("muda o a")
+        self.editou("Edit", "/tmp/a.txt")
+        self.pedido("muda o b")
+        self.editou("Edit", "/tmp/b.txt")
+        chaleira.hook("working", {"session_id": "s1", "prompt": "<system-reminder>x</system-reminder>"})
+        st = self.estado()
+        self.assertEqual(st["files"], ["/tmp/b.txt"])
+        self.assertEqual(st["prev_files"], ["/tmp/a.txt"])
+
     def repositorio(self, nome, git=False):
         """Uma pasta com .git e um arquivo commitado. Sem git=True, só a pasta .git (basta para
         achar a raiz); com git=True, um repositório de verdade, para o git status."""

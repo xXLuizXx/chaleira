@@ -15,7 +15,8 @@ Cada sessão vira um arquivo JSON em ~/.claude/chaleira-state/<session_id>:
 
 "files" são os arquivos que a sessão mudou desde o último pedido: pelo Edit/Write ou por um
 comando do Bash (os pendentes no git modificados enquanto o comando rodava, entre o PreToolUse e
-o PostToolUse). Cada pedido novo começa a lista do zero. "repos" são os repositórios dos
+o PostToolUse). Cada pedido novo começa a lista do zero. "prev_files" são os "files" do último
+pedido que mudou algo (o "Diff anterior" do painel). "repos" são os repositórios dos
 arquivos mudados na sessão toda. "running" guarda o início dos comandos em andamento.
 """
 import contextlib
@@ -457,8 +458,12 @@ def update_state(sid, state, data, changed=()):
         st.setdefault("first", prompt)
         st["last"] = prompt
         # Pedido novo: o diff mostra no topo só o que mudar a partir daqui. Os repositórios
-        # ficam, para o app continuar mostrando o que está pendente neles
-        st.pop("files", None)
+        # ficam, para o app continuar mostrando o que está pendente neles. A lista do pedido
+        # vira a anterior ("Diff anterior"), só se ele mudou algo: um pedido sem mudança
+        # mantém a do último que mudou
+        files = st.pop("files", None)
+        if files:
+            st["prev_files"] = files
     path = edited_file(data)
     if path:
         remember_file(st, path)

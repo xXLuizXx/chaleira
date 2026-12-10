@@ -37,8 +37,10 @@ public class SessionsPanel {
     private static final Color TEXT = new Color(0xF3, 0xEC, 0xE7);
     private static final Color MUTED = new Color(0xB5, 0xA9, 0xA1);
     private static final Color ACCENT = new Color(0xD9, 0x77, 0x57);
-    /** Fundo da pílula "Ver diff" quando o último pedido não mudou arquivos. */
+    /** Fundo das pílulas discretas: "Diff anterior" e "Diff" quando o último pedido não mudou arquivos. */
     private static final Color SUBTLE = new Color(0x3A, 0x31, 0x2C);
+    /** Texto da pílula "Diff" sem clique. */
+    private static final Color DISABLED = new Color(0x6E, 0x63, 0x5C);
     private static final int TEXT_WIDTH = 250;
     private static final int GAP = 8;
 
@@ -124,6 +126,7 @@ public class SessionsPanel {
         List<String> fileRows = sorted.stream().map(SessionsPanel::filesSummary).toList();
         rows.forEach(key::append);
         fileRows.forEach(key::append);
+        sorted.forEach(s -> key.append(s.previousFiles()));   // a pílula "Diff anterior" muda sem mudar o texto
         key.append(notice);
         if (key.toString().equals(shownKey) && window.isVisible()) return;
         shownKey = key.toString();
@@ -214,42 +217,75 @@ public class SessionsPanel {
     }
 
     /**
-     * Linha embaixo da sessão: pílula "Ver diff" e os nomes dos arquivos; abre a janela de diff.
-     * Se o último pedido não mudou nada, a pílula fica discreta (cinza): ainda abre os repositórios.
+     * Bloco embaixo da sessão: em cima, os nomes dos arquivos do último pedido (ou "nada mudou neste
+     * pedido"); embaixo, as pílulas "Diff anterior" (só se um pedido anterior mudou algo) e "Diff"
+     * (apagada e sem clique se o último pedido não mudou nada). Cada uma abre a janela de diff.
      */
     private JPanel filesRow(SessionInfo s, String summary) {
         List<String> edited = s.editedFiles();
-        Runnable open = () -> {
+        List<String> previous = s.previousFiles();
+        Runnable openCurrent = () -> {
             hide();
-            DiffWindow.open(s, edited.isEmpty() ? null : edited.get(edited.size() - 1), window.getOwner(), anchor);
+            DiffWindow.open(s, edited.get(edited.size() - 1), false, window.getOwner(), anchor);
         };
-        Pill pill;
-        if (edited.isEmpty()) {
-            pill = new Pill("± Ver diff", SUBTLE, MUTED).onClick(open);
-            pill.setToolTipText("O último pedido não mudou arquivos. Ver o que está pendente nos repositórios que a sessão mexeu");
-        } else {
-            pill = new Pill("± Ver diff", ACCENT, Color.WHITE).onClick(open);
-            pill.setToolTipText("Ver o que a sessão mudou no último pedido e o que está pendente nos repositórios dela");
-        }
+        Runnable openPrevious = () -> {
+            hide();
+            DiffWindow.open(s, previous.get(previous.size() - 1), true, window.getOwner(), anchor);
+        };
+
         JLabel names = new JLabel(summary);
         names.setForeground(MUTED);
         names.setFont(names.getFont().deriveFont(Font.PLAIN, 11.5f));
-        names.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-        names.addMouseListener(new MouseAdapter() {
-            @Override
-            public void mouseClicked(MouseEvent e) {
-                if (SwingUtilities.isLeftMouseButton(e)) open.run();
-            }
-        });
-        JPanel row = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
+        names.setBorder(new EmptyBorder(0, 0, 4, 0));
+        if (currentClickable(s)) {
+            names.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+            names.addMouseListener(new MouseAdapter() {
+                @Override
+                public void mouseClicked(MouseEvent e) {
+                    if (SwingUtilities.isLeftMouseButton(e)) openCurrent.run();
+                }
+            });
+        }
+
+        JPanel pills = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
+        pills.setOpaque(false);
+        if (showsPrevious(s)) {
+            Pill prev = new Pill("± Diff anterior", SUBTLE, TEXT).onClick(openPrevious);
+            prev.setToolTipText("Ver o que a sessão mudou no pedido anterior que mudou arquivos");
+            pills.add(prev);
+            pills.add(Box.createHorizontalStrut(6));
+        }
+        Pill current;
+        if (currentClickable(s)) {
+            current = new Pill("± Diff", ACCENT, Color.WHITE).onClick(openCurrent);
+            current.setToolTipText("Ver o que a sessão mudou no último pedido e o que está pendente nos repositórios dela");
+        } else {
+            current = new Pill("± Diff", SUBTLE, DISABLED);
+            current.setToolTipText("O último pedido não mudou arquivos");
+        }
+        pills.add(current);
+
+        JPanel row = new JPanel();
+        row.setLayout(new BoxLayout(row, BoxLayout.Y_AXIS));
         row.setOpaque(false);
-        row.add(pill);
-        row.add(Box.createHorizontalStrut(8));
+        names.setAlignmentX(Component.LEFT_ALIGNMENT);
+        pills.setAlignmentX(Component.LEFT_ALIGNMENT);
         row.add(names);
+        row.add(pills);
         row.setBorder(new EmptyBorder(2, 17, 6, 0));   // alinha com o texto da linha, depois da bolinha
         row.setAlignmentX(Component.LEFT_ALIGNMENT);
         row.setMaximumSize(new Dimension(Integer.MAX_VALUE, row.getPreferredSize().height));
         return row;
+    }
+
+    /** A pílula "Diff" abre: o último pedido mudou arquivos. */
+    static boolean currentClickable(SessionInfo s) {
+        return !s.editedFiles().isEmpty();
+    }
+
+    /** A pílula "Diff anterior" aparece: algum pedido antes do último mudou arquivos. */
+    static boolean showsPrevious(SessionInfo s) {
+        return !s.previousFiles().isEmpty();
     }
 
     /**
@@ -269,8 +305,9 @@ public class SessionsPanel {
             names.append(GitDiff.displayName(edited.get(i), null));   // só o nome, para caber
         }
         int rest = edited.size() - shown;
-        // 26 caracteres: com a pílula ao lado, mais que isso passava da largura do painel e cortava o fim
-        return shorten(names.toString(), 26) + (rest > 0 ? " e mais " + rest : "");
+        // 34 caracteres: os nomes ficam numa linha só deles, em cima das pílulas (com a pílula ao
+        // lado, eram 26; mais que isso passava da largura do painel e cortava o fim)
+        return shorten(names.toString(), 34) + (rest > 0 ? " e mais " + rest : "");
     }
 
     private static JLabel label(String html, Icon icon) {

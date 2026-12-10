@@ -25,7 +25,7 @@ Com várias sessões abertas, ela mostra a mais urgente: **esperando > trabalhan
 
 - **Clique** na chaleira: abre um painel com todas as sessões (o primeiro pedido, a pasta, o estado e há quanto tempo mudou).
 - **Clique numa sessão do painel**: traz para a frente a janela do IntelliJ ou do VS Code onde ela roda. Se a sessão for do painel de chat da extensão do VS Code, vai direto para a aba dela.
-- **± Ver diff**: embaixo de cada sessão que mexeu em arquivos. Abre o que ela mudou, com busca por Ctrl+F (veja abaixo).
+- **± Diff** e **± Diff anterior**: embaixo de cada sessão que mexeu em arquivos. Abrem o que ela mudou no último pedido e no pedido anterior, com busca por Ctrl+F (veja abaixo).
 - **Arraste** com o mouse para qualquer lugar da tela, ou para outro monitor, se você usa mais de um. Ela lembra onde ficou e volta para lá na próxima vez. Se esse monitor for desconectado, ela reaparece na tela principal.
 - **Clique direito**: menu com "Sempre por cima", "Som ao terminar", tamanho, uma demonstração dos estados, esconder e encerrar.
 
@@ -33,7 +33,7 @@ Com várias sessões abertas, ela mostra a mais urgente: **esperando > trabalhan
 
 ## Ver o que a sessão mudou
 
-Clique em **± Ver diff** no painel. Junto da chaleira, abre a lista dos arquivos que a sessão mudou **no seu último pedido** e o diff de cada um desde o último commit:
+Clique em **± Diff** no painel. Junto da chaleira, abre a lista dos arquivos que a sessão mudou **no seu último pedido** e o diff de cada um desde o último commit:
 
 - cores por linguagem (Java, Python, JavaScript, JSON, shell, XML, YAML, Markdown e muitas outras), numeração das linhas e contagem `+N −M`;
 - o arquivo inteiro, com setinhas na margem para abrir e recolher classes, métodos e outros blocos, como nos IDEs: os blocos com mudança abrem abertos e os sem mudança, recolhidos (em linguagens sem blocos, como texto e Markdown, os trechos sem mudança viram "⋯ N linhas sem mudança");
@@ -43,7 +43,8 @@ Clique em **± Ver diff** no painel. Junto da chaleira, abre a lista dos arquivo
 - arquivos já commitados não aparecem; anotações `.md` ficam recolhidas no fim da lista (clique em "▸ .md" para ver);
 - a lista mostra o que a sessão mudou, editando ou por comandos (por exemplo `git apply mudanca.diff`, `cp` ou `sed -i`): conta o arquivo que mudou enquanto o comando dela rodava;
 - embaixo, cada repositório onde a sessão mexeu (neste pedido ou antes) ganha um grupo recolhido com o nome dele ("▸ meu-projeto"), com tudo o que está pendente ali, inclusive o que você editou à mão ou outra sessão mudou; os repositórios do último pedido vêm primeiro;
-- se o último pedido não mudou arquivos, a pílula "± Ver diff" fica cinza e abre só os grupos dos repositórios;
+- **± Diff anterior** abre a mesma janela com os arquivos do pedido anterior que mudou algo (por exemplo, depois de um pedido que só gerou a descrição de um PR). Ela só aparece a partir do segundo pedido que muda arquivos. Se o que esse pedido mudou já foi commitado, a lista fica vazia, porque o diff é sempre contra o último commit;
+- se o último pedido não mudou arquivos, o painel avisa "nada mudou neste pedido" e a pílula "± Diff" fica apagada, sem clique;
 - texto maior ou menor com A− e A+ (ou Ctrl + roda do mouse); a janela arrasta pelo cabeçalho e maximiza no ⤢;
 - um arquivo fora de um repositório git aparece inteiro.
 
@@ -97,7 +98,7 @@ hooks/chaleira.py  ──grava──▶  ~/.claude/chaleira-state/<session_id>  
                                      Chaleira
 ```
 
-Tudo fica no seu computador. O arquivo de cada sessão guarda o estado, a pasta, o IDE, o primeiro e o último pedido, a lista dos arquivos que ela mudou no último pedido e os repositórios git em que ela mexeu, para mostrar no painel. Ele também guarda o número do processo do Claude Code, para a Chaleira saber se a sessão ainda existe. O arquivo é apagado quando a sessão termina.
+Tudo fica no seu computador. O arquivo de cada sessão guarda o estado, a pasta, o IDE, o primeiro e o último pedido, a lista dos arquivos que ela mudou no último pedido e no anterior e os repositórios git em que ela mexeu, para mostrar no painel. Ele também guarda o número do processo do Claude Code, para a Chaleira saber se a sessão ainda existe. O arquivo é apagado quando a sessão termina.
 
 **Por que uma extensão do GNOME?** No Wayland, um programa não pode trazer para a frente a janela de outro. Só código dentro do próprio GNOME pode. A extensão faz só isso.
 
