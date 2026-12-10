@@ -24,6 +24,9 @@ import java.util.List;
  * @param repos       campo "repos": raízes dos repositórios git onde a sessão mudou arquivos (pelo
  *                    Edit ou por um comando do Bash), na sessão toda; o mais recente por último; lista
  *                    vazia quando o campo falta (nunca null)
+ * @param previousFiles campo "prev_files": os arquivos do último pedido anterior que mudou algo (o
+ *                    "Diff anterior" do painel); lista vazia quando o campo falta, como no primeiro
+ *                    pedido da sessão (nunca null)
  */
 public record SessionInfo(
         String sessionId,
@@ -37,11 +40,21 @@ public record SessionInfo(
         String rootPath,
         boolean chatActive,
         List<String> editedFiles,
-        List<String> repos) {
+        List<String> repos,
+        List<String> previousFiles) {
 
     public SessionInfo {
         editedFiles = editedFiles == null ? List.of() : List.copyOf(editedFiles);
         repos = repos == null ? List.of() : List.copyOf(repos);
+        previousFiles = previousFiles == null ? List.of() : List.copyOf(previousFiles);
+    }
+
+    /** Sem a lista do pedido anterior (arquivos de hooks antigos e os testes que não precisam dela). */
+    public SessionInfo(String sessionId, PetState state, String project, String firstPrompt, String lastPrompt,
+                       Instant updatedAt, String cwd, String ide, String rootPath, boolean chatActive,
+                       List<String> editedFiles, List<String> repos) {
+        this(sessionId, state, project, firstPrompt, lastPrompt, updatedAt, cwd, ide, rootPath, chatActive,
+                editedFiles, repos, List.of());
     }
 
     /** Sem repositórios (arquivos de hooks antigos e os testes que não precisam deles). */
@@ -52,8 +65,8 @@ public record SessionInfo(
                 editedFiles, List.of());
     }
 
-    /** A sessão tem algo para o diff: arquivos mudados ou repositórios deles. */
+    /** A sessão tem algo para o diff: arquivos mudados (no último pedido ou num anterior) ou repositórios deles. */
     public boolean hasDiff() {
-        return !editedFiles.isEmpty() || !repos.isEmpty();
+        return !editedFiles.isEmpty() || !repos.isEmpty() || !previousFiles.isEmpty();
     }
 }

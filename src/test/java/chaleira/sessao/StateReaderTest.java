@@ -184,6 +184,26 @@ class StateReaderTest {
     }
 
     @Test
+    void leOsArquivosDoPedidoAnterior(@TempDir Path tmp) throws IOException {
+        Files.writeString(tmp.resolve("s1"), """
+                {"state": "done", "files": ["/home/x/meu-projeto/c.txt"],
+                 "prev_files": ["/home/x/meu-projeto/a.txt", 3, "/home/x/meu-projeto/b.txt"]}
+                """);
+
+        SessionInfo s = new StateReader(tmp).readAll().get(0);
+
+        assertEquals(List.of("/home/x/meu-projeto/c.txt"), s.editedFiles());
+        assertEquals(List.of("/home/x/meu-projeto/a.txt", "/home/x/meu-projeto/b.txt"), s.previousFiles());
+    }
+
+    @Test
+    void semPedidoAnteriorAListaFicaVazia(@TempDir Path tmp) throws IOException {
+        Files.writeString(tmp.resolve("s1"), "{\"state\": \"done\", \"files\": [\"/tmp/a.txt\"]}");
+
+        assertEquals(List.of(), new StateReader(tmp).readAll().get(0).previousFiles());
+    }
+
+    @Test
     void arquivosEditadosEstranhosSaoIgnorados(@TempDir Path tmp) throws IOException {
         Files.writeString(tmp.resolve("lista-mista"), "{\"state\": \"done\", \"files\": [\"/tmp/a.txt\", 3, null]}");
         Files.writeString(tmp.resolve("nao-e-lista"), "{\"state\": \"done\", \"files\": \"/tmp/a.txt\"}");

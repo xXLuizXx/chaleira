@@ -65,7 +65,8 @@ public class StateReader {
      * <pre>{"state": "working", "first": "primeiro pedido", "last": "último pedido", "cwd": "/home/x/meu-projeto/src",
      *  "project_dir": "/home/x/meu-projeto", "ide": "vscode", "chat": true,
      *  "pid": 1234, "pid_start": 987654, "parent_pid": 1200,
-     *  "files": ["/home/x/meu-projeto/src/App.java"], "repos": ["/home/x/outro-repo"]}</pre>
+     *  "files": ["/home/x/meu-projeto/src/App.java"], "repos": ["/home/x/outro-repo"],
+     *  "prev_files": ["/home/x/meu-projeto/src/Service.java"]}</pre>
      *
      * <p>Regras:
      * <ul>
@@ -115,6 +116,7 @@ public class StateReader {
                     boolean chatActive = json.path("chat").asBoolean();
                     List<String> editedFiles = textList(json.path("files"));
                     List<String> repos = textList(json.path("repos"));
+                    List<String> previousFiles = textList(json.path("prev_files"));
 
                     // Passo 5: montar a sessão
                     sessions.add(new SessionInfo(
@@ -129,7 +131,8 @@ public class StateReader {
                             rootPath,
                             chatActive,
                             editedFiles,
-                            repos));
+                            repos,
+                            previousFiles));
                 } catch (IOException e) {
                     // JSON inválido, ou o arquivo sumiu entre listar e ler (SessionEnd): ignora
                 }

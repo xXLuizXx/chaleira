@@ -69,6 +69,10 @@ public final class DiffWindow {
 
     private final JDialog dialog;
     private final JLabel subject = new JLabel(" ");
+    /** Título da lista: "MUDADOS NO ÚLTIMO PEDIDO" ou "MUDADOS NO PEDIDO ANTERIOR". */
+    private final JLabel sideTitle = new JLabel(" ");
+    /** Mostrando os arquivos do pedido anterior ("Diff anterior" do painel), não os do último. */
+    private boolean previous;
     /** Itens da lista: o caminho de um arquivo (String) ou a linha de um grupo recolhível ({@link Group}). */
     private final DefaultListModel<Object> files = new DefaultListModel<>();
     private final JList<Object> fileList = new JList<>(files);
@@ -129,10 +133,19 @@ public final class DiffWindow {
      * @param pet   onde o mascote está na tela, para abrir perto dele
      */
     public static void open(SessionInfo session, String file, Window owner, Rectangle pet) {
+        open(session, file, false, owner, pet);
+    }
+
+    /**
+     * Abre o popup com os arquivos do último pedido ou, com {@code previous}, os do pedido anterior
+     * que mudou algo ({@link SessionInfo#previousFiles()}, o "Diff anterior" do painel). Os grupos
+     * dos repositórios aparecem nos dois.
+     */
+    public static void open(SessionInfo session, String file, boolean previous, Window owner, Rectangle pet) {
         if (current == null || current.dialog.getOwner() != owner) {
             current = new DiffWindow(owner);
         }
-        current.show(session, file, pet);
+        current.show(session, file, previous, pet);
     }
 
     private DiffWindow(Window owner) {
@@ -176,7 +189,6 @@ public final class DiffWindow {
                 showSelected();
             }
         });
-        JLabel sideTitle = new JLabel("MUDADOS NO ÚLTIMO PEDIDO");
         sideTitle.setForeground(MUTED);
         sideTitle.setFont(sideTitle.getFont().deriveFont(Font.BOLD, 11f));
         sideTitle.setBorder(new EmptyBorder(14, 14, 2, 14));
@@ -404,15 +416,22 @@ public final class DiffWindow {
         return (current + 1) + " de " + count;
     }
 
-    private void show(SessionInfo s, String file, Rectangle pet) {
+    /** "último pedido" ou "pedido anterior", para as mensagens. */
+    private String requestName() {
+        return previous ? "pedido anterior" : "último pedido";
+    }
+
+    private void show(SessionInfo s, String file, boolean previous, Rectangle pet) {
         closeSearch();   // cada abertura começa sem busca
+        this.previous = previous;
+        sideTitle.setText(previous ? "MUDADOS NO PEDIDO ANTERIOR" : "MUDADOS NO ÚLTIMO PEDIDO");
         root = s.rootPath() != null ? s.rootPath() : s.cwd();
         String about = s.firstPrompt() != null ? s.firstPrompt() : (s.project() != null ? s.project() : "sessão");
         subject.setText(shorten(about, 34));
         subject.setToolTipText(about);
 
         files.clear();   // antes do wanted: limpar a lista não deve trocar o arquivo pedido
-        List<String> edited = new java.util.ArrayList<>(s.editedFiles());
+        List<String> edited = new java.util.ArrayList<>(previous ? s.previousFiles() : s.editedFiles());
         java.util.Collections.reverse(edited);   // o mais recente no topo
         allFiles = List.copyOf(edited);
         List<String> cited = new ArrayList<>(s.repos());
@@ -620,7 +639,7 @@ public final class DiffWindow {
                 showMessage("O último pedido não mudou arquivos. Clique num repositório (▸) da lista para ver o que está pendente nele.");
             } else if (shown.isEmpty()) {
                 setHeader("Arquivos recolhidos", " ", null, null, "");
-                showMessage("O que o último pedido mudou já foi commitado. Clique num repositório (▸) da lista para ver o que está pendente nele.");
+                showMessage("O que o " + requestName() + " mudou já foi commitado. Clique num repositório (▸) da lista para ver o que está pendente nele.");
             } else {
                 setHeader("Arquivos recolhidos", " ", null, null, "");
                 showMessage("Clique num grupo (▸) da lista para ver os arquivos dele.");
@@ -629,7 +648,7 @@ public final class DiffWindow {
         }
         if (file == null) {
             if (loading) {
-                setHeader("Último pedido", " ", null, null, "");
+                setHeader(previous ? "Pedido anterior" : "Último pedido", " ", null, null, "");
                 showMessage("Rodando git diff…");
             } else if (allFiles.isEmpty()) {
                 setHeader("Nada mudou neste pedido", " ", null, null, "");
@@ -637,7 +656,7 @@ public final class DiffWindow {
                         : "O último pedido não mudou arquivos, e não há nada pendente nos repositórios que a sessão mexeu.");
             } else {
                 setHeader("Nada pendente", " ", null, null, "");
-                showMessage("Tudo o que o último pedido mudou já foi commitado: não há mudanças para mostrar.");
+                showMessage("Tudo o que o " + requestName() + " mudou já foi commitado: não há mudanças para mostrar.");
             }
             return;
         }
