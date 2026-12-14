@@ -1,148 +1,151 @@
 # Chaleira
 
-[![testes](https://github.com/xXLuizXx/chaleira/actions/workflows/testes.yml/badge.svg)](https://github.com/xXLuizXx/chaleira/actions/workflows/testes.yml)
-[![Licença: MIT](https://img.shields.io/badge/licença-MIT-blue)](LICENSE)
-[![feito por LuizFernandoDev](https://img.shields.io/badge/feito%20por-LuizFernandoDev-D97757)](https://github.com/xXLuizXx)
+**English** | [Português](README.pt-BR.md)
 
-Uma chaleira flutuante na tela que mostra o que suas sessões do **Claude Code** estão fazendo. Ela solta vapor enquanto o agente trabalha, **apita quando ele termina** e balança quando ele está esperando você. Assim você sabe que pode voltar sem ficar olhando o terminal.
+[![tests](https://github.com/xXLuizXx/chaleira/actions/workflows/testes.yml/badge.svg)](https://github.com/xXLuizXx/chaleira/actions/workflows/testes.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+[![made by LuizFernandoDev](https://img.shields.io/badge/made%20by-LuizFernandoDev-D97757)](https://github.com/xXLuizXx)
 
-Ela fica sempre por cima das outras janelas, e você arrasta com o mouse para qualquer lugar da tela, inclusive para outro monitor.
+A floating kettle on your screen that shows what your **Claude Code** sessions are doing. ("Chaleira" is Portuguese for *kettle*.) It steams while the agent works, **whistles when it finishes** and wobbles when it is waiting for you. So you know when to come back, without watching the terminal.
 
-Para Linux com GNOME. Projeto independente, sem ligação com a Anthropic.
+It stays on top of other windows, and you can drag it anywhere on the screen with the mouse, even to another monitor.
 
-<p align="center"><img src="docs/imagens/chaleira-animada.png" alt="A Chaleira soltando vapor enquanto o agente trabalha e depois apitando, com um selo verde, quando ele termina" width="138"></p>
+For Linux with GNOME. The app's interface is in Portuguese (Brazil). Independent project, not affiliated with Anthropic.
 
-## O que ela mostra
+<p align="center"><img src="docs/imagens/chaleira-animada.png" alt="The Chaleira kettle steaming while the agent works, then whistling with a green badge when it finishes" width="138"></p>
 
-| Estado | Chaleira |
+## What it shows
+
+| State | Kettle |
 |---|---|
-| Pronto | Fria, sem vapor, piscando de vez em quando |
-| Trabalhando | Vapor saindo do bico e tampa batendo |
-| Terminou | Apita (com som) e mostra um selo verde ✓ |
-| Esperando você | Balança, com um balão de "?" |
+| Ready | Cold, no steam, blinking now and then |
+| Working | Steam coming out of the spout and the lid rattling |
+| Done | Whistles (with sound) and shows a green ✓ badge |
+| Waiting for you | Wobbles, with a "?" speech bubble |
 
-Com várias sessões abertas, ela mostra a mais urgente: **esperando > trabalhando > terminou > pronto**.
+With several sessions open, it shows the most urgent one: **waiting > working > done > ready**.
 
-- **Clique** na chaleira: abre um painel com todas as sessões (o primeiro pedido, a pasta, o estado e há quanto tempo mudou).
-- **Clique numa sessão do painel**: traz para a frente a janela do IntelliJ ou do VS Code onde ela roda. Se a sessão for do painel de chat da extensão do VS Code, vai direto para a aba dela.
-- **± Diff** e **± Diff anterior**: embaixo de cada sessão que mexeu em arquivos. Abrem o que ela mudou no último pedido e no pedido anterior, com busca por Ctrl+F (veja abaixo).
-- **Arraste** com o mouse para qualquer lugar da tela, ou para outro monitor, se você usa mais de um. Ela lembra onde ficou e volta para lá na próxima vez. Se esse monitor for desconectado, ela reaparece na tela principal.
-- **Clique direito**: menu com "Sempre por cima", "Som ao terminar", tamanho, uma demonstração dos estados, esconder e encerrar.
+- **Click** the kettle: opens a panel with all sessions (the first prompt, the folder, the state and how long ago it changed).
+- **Click a session in the panel**: brings to the front the IntelliJ or VS Code window where it runs. If the session is in the VS Code extension's chat panel, it goes straight to its tab.
+- **± Diff** and **± Diff anterior** (previous diff): below each session that changed files. They open what it changed in the last prompt and in the previous one, with search via Ctrl+F (see below).
+- **Drag** it with the mouse anywhere on the screen, or to another monitor if you use more than one. It remembers where it was and goes back there next time. If that monitor is disconnected, it reappears on the main screen.
+- **Right-click**: a menu with "Sempre por cima" (always on top), "Som ao terminar" (sound when done), size, a demo of the states, hide and quit.
 
-<p align="center"><img src="docs/imagens/painel.png" alt="Painel da Chaleira com três sessões: uma esperando você, uma trabalhando e uma que terminou, com o botão Ver diff" width="366"></p>
+<p align="center"><img src="docs/imagens/painel.png" alt="Chaleira panel with three sessions: one waiting for you, one working and one done, with the Diff button" width="366"></p>
 
-## Ver o que a sessão mudou
+## See what the session changed
 
-Clique em **± Diff** no painel. Junto da chaleira, abre a lista dos arquivos que a sessão mudou **no seu último pedido** e o diff de cada um desde o último commit:
+Click **± Diff** in the panel. Next to the kettle, a window opens with the list of files the session changed **in your last prompt** and the diff of each one since the last commit:
 
-- cores por linguagem (Java, Python, JavaScript, JSON, shell, XML, YAML, Markdown e muitas outras), numeração das linhas e contagem `+N −M`;
-- o arquivo inteiro, com setinhas na margem para abrir e recolher classes, métodos e outros blocos, como nos IDEs: os blocos com mudança abrem abertos e os sem mudança, recolhidos (em linguagens sem blocos, como texto e Markdown, os trechos sem mudança viram "⋯ N linhas sem mudança");
-- o texto se seleciona com o mouse e se copia com Ctrl+C ou pelo clique direito;
-- **Ctrl+F** busca no arquivo aberto, inclusive dentro dos blocos recolhidos, que abrem sozinhos ao chegar na ocorrência; Enter (ou F3) vai para a próxima, Shift+Enter para a anterior e Esc fecha a busca;
-- a cada pedido novo, a lista começa do zero: depois de pedir uma mudança num service e depois outra num controller, o topo mostra só o controller;
-- arquivos já commitados não aparecem; anotações `.md` ficam recolhidas no fim da lista (clique em "▸ .md" para ver);
-- a lista mostra o que a sessão mudou, editando ou por comandos (por exemplo `git apply mudanca.diff`, `cp` ou `sed -i`): conta o arquivo que mudou enquanto o comando dela rodava;
-- embaixo, cada repositório onde a sessão mexeu (neste pedido ou antes) ganha um grupo recolhido com o nome dele ("▸ meu-projeto"), com tudo o que está pendente ali, inclusive o que você editou à mão ou outra sessão mudou; os repositórios do último pedido vêm primeiro;
-- **± Diff anterior** abre a mesma janela com os arquivos do pedido anterior que mudou algo (por exemplo, depois de um pedido que só gerou a descrição de um PR). Ela só aparece a partir do segundo pedido que muda arquivos. Se o que esse pedido mudou já foi commitado, a lista fica vazia, porque o diff é sempre contra o último commit;
-- se o último pedido não mudou arquivos, o painel avisa "nada mudou neste pedido" e a pílula "± Diff" fica apagada, sem clique;
-- texto maior ou menor com A− e A+ (ou Ctrl + roda do mouse); a janela arrasta pelo cabeçalho e maximiza no ⤢;
-- um arquivo fora de um repositório git aparece inteiro.
+- syntax colors by language (Java, Python, JavaScript, JSON, shell, XML, YAML, Markdown and many more), line numbers and a `+N −M` count;
+- the whole file, with arrows in the margin to expand and collapse classes, methods and other blocks, like in IDEs: blocks with changes start expanded and the unchanged ones collapsed (in languages without blocks, such as plain text and Markdown, unchanged stretches become "⋯ N linhas sem mudança", N unchanged lines);
+- text can be selected with the mouse and copied with Ctrl+C or from the right-click menu;
+- **Ctrl+F** searches the open file, including inside collapsed blocks, which expand on their own when a match is reached; Enter (or F3) goes to the next match, Shift+Enter to the previous one, and Esc closes the search;
+- each new prompt starts the list from scratch: if you ask for a change in a service and then another in a controller, the top shows only the controller;
+- files already committed don't show up; `.md` notes are collapsed at the end of the list (click "▸ .md" to see them);
+- the list shows what the session changed, whether by editing or through commands (for example `git apply change.diff`, `cp` or `sed -i`): a file counts if it changed while the session's command was running;
+- below that, each repository the session touched (in this prompt or earlier) gets a collapsed group with its name ("▸ my-project"), with everything pending there, including what you edited by hand or another session changed; the repositories of the last prompt come first;
+- **± Diff anterior** opens the same window with the files of the previous prompt that changed something (for example, after a prompt that only wrote a PR description). It only appears from the second prompt that changes files onward. If what that prompt changed has already been committed, the list is empty, because the diff is always against the last commit;
+- if the last prompt didn't change any files, the panel says "nada mudou neste pedido" (nothing changed in this prompt) and the "± Diff" pill is dimmed and can't be clicked;
+- larger or smaller text with A− and A+ (or Ctrl + mouse wheel); drag the window by its header and maximize it with ⤢;
+- a file outside a git repository is shown in full.
 
-Precisa do `git`. Fecha no ✕, com Esc ou clicando fora.
+Requires `git`. Close it with ✕, Esc, or by clicking outside.
 
-<p align="center"><img src="docs/imagens/diff.png" alt="Janela de diff da Chaleira mostrando as mudanças num arquivo Java, com cores por linguagem, numeração das linhas, os métodos sem mudança recolhidos e, ao lado, os arquivos mudados no último pedido e o grupo do repositório" width="800"></p>
+<p align="center"><img src="docs/imagens/diff.png" alt="Chaleira diff window showing the changes in a Java file, with syntax colors, line numbers, unchanged methods collapsed and, on the side, the files changed in the last prompt and the repository group" width="800"></p>
 
-## Requisitos
+## Requirements
 
-- Linux com **GNOME**. Testado no Ubuntu 24.04 (GNOME 46, Wayland).
+- Linux with **GNOME**. Tested on Ubuntu 24.04 (GNOME 46, Wayland).
 - **Claude Code**.
-- **python3**, usado pelo hook que avisa a Chaleira.
-- Para o clique que leva até a sessão: **GNOME 45 ou mais novo** e o IntelliJ ou o VS Code.
+- **python3**, used by the hook that notifies the Chaleira.
+- For the click that takes you to the session: **GNOME 45 or newer** and IntelliJ or VS Code.
 
-Não precisa de Java instalado: o app já vem com o Java embutido.
+No need to install Java: the app ships with its own.
 
-## Instalação
+## Installation
 
-1. Na página de **Releases**, em **Assets**, baixe o `chaleira-<versão>-linux-x64.tar.gz`. Não baixe o "Source code": ele é o código-fonte e precisa de JDK e Maven para compilar.
-2. Extraia e rode o instalador, de um terminal:
+1. On the **Releases** page, under **Assets**, download `chaleira-<version>-linux-x64.tar.gz`. Don't download "Source code": that is the source and needs a JDK and Maven to build.
+2. Extract it and run the installer from a terminal:
    ```bash
    tar -xzf chaleira-*-linux-x64.tar.gz
    cd chaleira
    ./instalar.sh
    ```
-3. Reabra as sessões do Claude Code que já estavam abertas. Só as sessões novas avisam a Chaleira.
+3. Reopen the Claude Code sessions that were already open. Only new sessions notify the Chaleira.
 
-**Para atualizar**, baixe o `.tar.gz` da versão nova e rode o `./instalar.sh` de novo: ele encerra a Chaleira aberta e põe a nova no lugar. Só é preciso reabrir as sessões quando a descrição da versão avisar que o hook mudou.
+**To update**, download the new version's `.tar.gz` and run `./instalar.sh` again: it quits the running Chaleira and puts the new one in place. You only need to reopen your sessions when the release notes say the hook changed.
 
-O instalador **pergunta antes** de mexer no `~/.claude/settings.json` e antes de instalar a extensão do GNOME. Ele instala:
+The installer **asks first** before touching `~/.claude/settings.json` and before installing the GNOME extension. It installs:
 
-| Onde | O quê |
+| Where | What |
 |---|---|
-| `~/.local/share/chaleira/` | O app e o hook |
-| `~/.claude/settings.json` | Os hooks do Claude Code. Os seus outros ajustes ficam como estão, e um backup vai para `settings.json.chaleira-bak` |
-| `~/.config/autostart/chaleira.desktop` | Abre escondida no login e aparece quando um IDE abre |
-| `~/.local/share/applications/chaleira.desktop` | A entrada "Chaleira" no menu de apps |
-| `~/.local/share/gnome-shell/extensions/chaleira-focus@chaleira/` | Uma extensão pequena que traz a janela do IDE para a frente |
+| `~/.local/share/chaleira/` | The app and the hook |
+| `~/.claude/settings.json` | The Claude Code hooks. Your other settings stay as they are, and a backup goes to `settings.json.chaleira-bak` |
+| `~/.config/autostart/chaleira.desktop` | Starts hidden at login and shows up when an IDE opens |
+| `~/.local/share/applications/chaleira.desktop` | The "Chaleira" entry in the app menu |
+| `~/.local/share/gnome-shell/extensions/chaleira-focus@chaleira/` | A small extension that brings the IDE window to the front |
 
-No Wayland, a extensão só passa a valer depois de **sair e entrar de novo na sessão**. Sem ela, o resto funciona normalmente.
+On Wayland, the extension only takes effect after you **log out and back in**. Without it, everything else works normally.
 
-## Como funciona
+## How it works
 
 ```
-sessão do Claude Code
+Claude Code session
    │  hooks: UserPromptSubmit, PreToolUse, PostToolUse, PostToolUseFailure, Stop, Notification, SessionEnd
    ▼
-hooks/chaleira.py  ──grava──▶  ~/.claude/chaleira-state/<session_id>   (um JSON por sessão)
-                                         │  lido a cada 500 ms
-                                         ▼
-                                     Chaleira
+hooks/chaleira.py  ──writes──▶  ~/.claude/chaleira-state/<session_id>   (one JSON per session)
+                                          │  read every 500 ms
+                                          ▼
+                                      Chaleira
 ```
 
-Tudo fica no seu computador. O arquivo de cada sessão guarda o estado, a pasta, o IDE, o primeiro e o último pedido, a lista dos arquivos que ela mudou no último pedido e no anterior e os repositórios git em que ela mexeu, para mostrar no painel. Ele também guarda o número do processo do Claude Code, para a Chaleira saber se a sessão ainda existe. O arquivo é apagado quando a sessão termina.
+Everything stays on your computer. Each session's file stores the state, the folder, the IDE, the first and last prompt, the list of files it changed in the last prompt and the one before, and the git repositories it touched, to show in the panel. It also stores the Claude Code process ID, so the Chaleira knows whether the session still exists. The file is deleted when the session ends.
 
-**Por que uma extensão do GNOME?** No Wayland, um programa não pode trazer para a frente a janela de outro. Só código dentro do próprio GNOME pode. A extensão faz só isso.
+**Why a GNOME extension?** On Wayland, a program can't bring another program's window to the front. Only code inside GNOME itself can. The extension does only that.
 
-## Limitações
+## Limitations
 
-- Só Claude Code e só Linux com GNOME, por enquanto.
-- Para sessões no terminal (do IntelliJ ou do VS Code) e no IntelliJ em geral, o clique leva à **janela** do projeto, não à aba exata do terminal. Só as sessões do chat da extensão do VS Code vão direto para a aba.
-- Se uma sessão for encerrada à força (IDE ou terminal fechado, computador desligado), o Claude Code não avisa a Chaleira. Ela percebe sozinha que o processo da sessão sumiu e a tira do painel em até meio segundo.
+- Only Claude Code and only Linux with GNOME, for now.
+- The interface is in Portuguese (Brazil) only.
+- For sessions in a terminal (IntelliJ's or VS Code's) and in IntelliJ in general, the click takes you to the project **window**, not to the exact terminal tab. Only sessions in the VS Code extension's chat go straight to the tab.
+- If a session is killed (IDE or terminal closed, computer shut down), Claude Code doesn't notify the Chaleira. It notices on its own that the session's process is gone and removes it from the panel within half a second.
 
-## O que vem por aí
+## What's next
 
-Ideias para as próximas versões, sem data. Quer alguma delas, ou tem outra? Comente ou dê 👍 nas [issues com o rótulo "ideia"](https://github.com/xXLuizXx/chaleira/issues?q=label%3Aideia).
+Ideas for future versions, no dates. Want one of them, or have another? Comment or give a 👍 on the [issues labeled "ideia"](https://github.com/xXLuizXx/chaleira/issues?q=label%3Aideia) (idea). Issues in English are welcome.
 
-- **Ver o que cada sessão está fazendo** pelo painel: o comando que está rodando, o arquivo que está editando e as últimas mensagens.
-- **Responder ao agente pela chaleira:** quando ele tiver uma dúvida, você responde ali mesmo, sem abrir o IDE nem o terminal.
+- **See what each session is doing** from the panel: the command running, the file being edited and the latest messages.
+- **Answer the agent from the kettle:** when it has a question, you answer right there, without opening the IDE or the terminal.
 
-## Desinstalar
+## Uninstall
 
-1. Encerre a Chaleira: clique direito → Encerrar.
-2. Apague `~/.local/share/chaleira/`, `~/.config/autostart/chaleira.desktop`, `~/.local/share/applications/chaleira.desktop` e, se instalou, `~/.local/share/gnome-shell/extensions/chaleira-focus@chaleira/`.
-3. No `~/.claude/settings.json`, remova os hooks que chamam o `chaleira.py`, ou restaure o `settings.json.chaleira-bak`.
+1. Quit the Chaleira: right-click → Encerrar (quit).
+2. Delete `~/.local/share/chaleira/`, `~/.config/autostart/chaleira.desktop`, `~/.local/share/applications/chaleira.desktop` and, if you installed it, `~/.local/share/gnome-shell/extensions/chaleira-focus@chaleira/`.
+3. In `~/.claude/settings.json`, remove the hooks that call `chaleira.py`, or restore `settings.json.chaleira-bak`.
 
-## Compilar a partir do código
+## Building from source
 
-Precisa de um **JDK 25 ou mais novo** (com o `jpackage`) e do **Maven**.
+Requires **JDK 25 or newer** (with `jpackage`) and **Maven**.
 
 ```bash
-./construir.sh   # compila, testa e gera target/pacote/chaleira/ e o .tar.gz
-./instalar.sh    # dentro do repositório, chama o construir.sh e instala
+./construir.sh   # builds, tests and generates target/pacote/chaleira/ and the .tar.gz
+./instalar.sh    # inside the repository, calls construir.sh and installs
 ```
 
-Para rodar os testes:
+To run the tests:
 
 ```bash
-mvn -s .mvn/settings.xml test               # app (Java); o -s ignora o ~/.m2/settings.xml de quem compila
-python3 -m unittest discover -s hooks -v    # hooks (Python); não mexe no seu ~/.claude
+mvn -s .mvn/settings.xml test               # app (Java); -s ignores the builder's ~/.m2/settings.xml
+python3 -m unittest discover -s hooks -v    # hooks (Python); doesn't touch your ~/.claude
 ```
 
-Os dois rodam sozinhos no GitHub a cada push (selo "testes" no topo).
+Both run automatically on GitHub on every push (the "tests" badge at the top).
 
-Para ver os estados sem sessões reais, rode `chaleira.App` e use clique direito → Demonstração.
+To see the states without real sessions, run `chaleira.App` and use right-click → Demonstração (demo).
 
-As decisões, os testes feitos e as pendências ficam em [`docs/desenvolvimento.md`](docs/desenvolvimento.md).
+Decisions, tests and pending items are in [`docs/desenvolvimento.md`](docs/desenvolvimento.md) (in Portuguese).
 
-## Licença
+## License
 
-[MIT](LICENSE) © 2026 [LuízFernandoDev](https://github.com/xXLuizXx). Você pode usar, modificar e redistribuir à vontade, desde que mantenha o aviso de copyright. As bibliotecas embutidas no app (RSyntaxTextArea e Jackson) têm os avisos delas em [`THIRD-PARTY-NOTICES.txt`](THIRD-PARTY-NOTICES.txt).
+[MIT](LICENSE) © 2026 [LuízFernandoDev](https://github.com/xXLuizXx). You may use, modify and redistribute it freely, as long as you keep the copyright notice. The libraries bundled with the app (RSyntaxTextArea and Jackson) have their notices in [`THIRD-PARTY-NOTICES.txt`](THIRD-PARTY-NOTICES.txt).

@@ -5,7 +5,7 @@
 #     app/                                        app com o Java embutido (jpackage)
 #     hooks/chaleira.py, hooks/configurar_hooks.py
 #     gnome-extension/chaleira-focus@chaleira/
-#     instalar.sh, README.md, LICENSE, THIRD-PARTY-NOTICES.txt
+#     instalar.sh, README.md, README.pt-BR.md, LICENSE, THIRD-PARTY-NOTICES.txt
 #   target/chaleira-<versão>-linux-x64.tar.gz     a mesma pasta, compactada
 #
 # Precisa de: um JDK 25+ com o jpackage e o Maven. Quem só quer usar a Chaleira não precisa
@@ -111,7 +111,7 @@ mkdir -p "$PACOTE/hooks" "$PACOTE/gnome-extension"
 cp -r target/dist/chaleira "$PACOTE/app"
 cp hooks/chaleira.py hooks/configurar_hooks.py "$PACOTE/hooks/"
 cp -r gnome-extension/chaleira-focus@chaleira "$PACOTE/gnome-extension/"
-cp instalar.sh README.md "$PACOTE/"
+cp instalar.sh README.md README.pt-BR.md "$PACOTE/"
 mkdir -p "$PACOTE/docs" && cp -r docs/imagens "$PACOTE/docs/"   # imagens que o README mostra
 [ -f LICENSE ] && cp LICENSE "$PACOTE/"
 cp THIRD-PARTY-NOTICES.txt "$PACOTE/"   # avisos das bibliotecas embutidas no jar
