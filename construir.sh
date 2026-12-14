@@ -113,6 +113,7 @@ cp hooks/chaleira.py hooks/configurar_hooks.py "$PACOTE/hooks/"
 cp -r gnome-extension/chaleira-focus@chaleira "$PACOTE/gnome-extension/"
 cp instalar.sh README.md README.pt-BR.md "$PACOTE/"
 mkdir -p "$PACOTE/docs" && cp -r docs/imagens "$PACOTE/docs/"   # imagens que o README mostra
+cp docs/diff.md docs/diff.pt-BR.md "$PACOTE/docs/"   # detalhes do diff, com link no README
 [ -f LICENSE ] && cp LICENSE "$PACOTE/"
 cp THIRD-PARTY-NOTICES.txt "$PACOTE/"   # avisos das bibliotecas embutidas no jar
 

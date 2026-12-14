@@ -35,24 +35,16 @@ With several sessions open, it shows the most urgent one: **waiting > working > 
 
 ## See what the session changed
 
-Click **± Diff** in the panel. Next to the kettle, a window opens with the list of files the session changed **in your last prompt** and the diff of each one since the last commit:
+Click **± Diff** in the panel. A window opens next to the kettle with the files the session changed **in your last prompt** and the diff of each one since the last commit:
 
-- syntax colors by language (Java, Python, JavaScript, JSON, shell, XML, YAML, Markdown and many more), line numbers and a `+N −M` count;
-- the whole file, with arrows in the margin to expand and collapse classes, methods and other blocks, like in IDEs: blocks with changes start expanded and the unchanged ones collapsed (in languages without blocks, such as plain text and Markdown, unchanged stretches become "⋯ N linhas sem mudança", N unchanged lines);
-- text can be selected with the mouse and copied with Ctrl+C or from the right-click menu;
-- **Ctrl+F** searches the open file, including inside collapsed blocks, which expand on their own when a match is reached; Enter (or F3) goes to the next match, Shift+Enter to the previous one, and Esc closes the search;
-- each new prompt starts the list from scratch: if you ask for a change in a service and then another in a controller, the top shows only the controller;
-- files already committed don't show up; `.md` notes are collapsed at the end of the list (click "▸ .md" to see them);
-- the list shows what the session changed, whether by editing or through commands (for example `git apply change.diff`, `cp` or `sed -i`): a file counts if it changed while the session's command was running;
-- below that, each repository the session touched (in this prompt or earlier) gets a collapsed group with its name ("▸ my-project"), with everything pending there, including what you edited by hand or another session changed; the repositories of the last prompt come first;
-- **± Diff anterior** opens the same window with the files of the previous prompt that changed something (for example, after a prompt that only wrote a PR description). It only appears from the second prompt that changes files onward. If what that prompt changed has already been committed, the list is empty, because the diff is always against the last commit;
-- if the last prompt didn't change any files, the panel says "nada mudou neste pedido" (nothing changed in this prompt) and the "± Diff" pill is dimmed and can't be clicked;
-- larger or smaller text with A− and A+ (or Ctrl + mouse wheel); drag the window by its header and maximize it with ⤢;
-- a file outside a git repository is shown in full.
-
-Requires `git`. Close it with ✕, Esc, or by clicking outside.
+- the whole file with syntax colors and line numbers; unchanged methods and blocks start collapsed, like in an IDE;
+- it catches files changed by edits and by commands the session ran (`sed -i`, `git apply`...);
+- **Ctrl+F** searches the file, and **± Diff anterior** (previous diff) shows the prompt before;
+- below, each repository the session touched gets a group with everything pending there.
 
 <p align="center"><img src="docs/imagens/diff.png" alt="Chaleira diff window showing the changes in a Java file, with syntax colors, line numbers, unchanged methods collapsed and, on the side, the files changed in the last prompt and the repository group" width="800"></p>
+
+Requires `git`. All the details: [docs/diff.md](docs/diff.md).
 
 ## Requirements
 
