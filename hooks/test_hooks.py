@@ -57,8 +57,10 @@ class DesiredTest(unittest.TestCase):
 
     def test_hooks_do_bash_tem_matcher(self):
         novo, _, _ = configurar_hooks.desired({}, HOOK)
-        for evento in ("PreToolUse", "PostToolUseFailure"):
-            self.assertEqual([g.get("matcher") for g in novo["hooks"][evento]], ["Bash"])
+        self.assertEqual([g.get("matcher") for g in novo["hooks"]["PostToolUseFailure"]], ["Bash"])
+        # Antes do Edit/Write também: o hook guarda a cópia do arquivo
+        self.assertEqual([g.get("matcher") for g in novo["hooks"]["PreToolUse"]],
+                         ["Bash|Write|Edit|MultiEdit|NotebookEdit"])
         self.assertNotIn("matcher", novo["hooks"]["PostToolUse"][0])  # Edit/Write também passam por ele
 
     def test_aplicar_duas_vezes_da_o_mesmo_resultado(self):
@@ -543,6 +545,247 @@ class HookTest(unittest.TestCase):
         self.assertEqual(chaleira.state_file("../../etc/passwd"),
                          os.path.join(self.dir.name, "etcpasswd"))
         self.assertEqual(chaleira.state_file(""), os.path.join(self.dir.name, "default"))
+
+    # ---- o "antes" do pedido ----
+
+    def pasta_do_pedido(self, which=chaleira.CURRENT, sid="s1"):
+        return os.path.join(self.dir.name, chaleira.REQUESTS_SUBDIR, sid, which)
+
+    def manifesto(self, which=chaleira.CURRENT, sid="s1"):
+        with open(os.path.join(self.pasta_do_pedido(which, sid), chaleira.MANIFEST)) as f:
+            return json.load(f)["files"]
+
+    def copia(self, entrada, which=chaleira.CURRENT):
+        with open(os.path.join(self.pasta_do_pedido(which), entrada["before"])) as f:
+            return f.read()
+
+    def editar(self, caminho, texto, ferramenta="Edit", sid="s1"):
+        """Edit de verdade: PreToolUse, a mudança no disco e o PostToolUse."""
+        data = {"session_id": sid, "tool_name": ferramenta, "tool_input": {"file_path": caminho}}
+        chaleira.hook("working", dict(data, hook_event_name="PreToolUse"))
+        self.escrever(caminho, texto)
+        chaleira.hook("working", dict(data, hook_event_name="PostToolUse"))
+
+    def fora_do_git(self, nome="scripts-locais"):
+        pasta = os.path.join(self.dir.name, "fora", nome)
+        os.makedirs(pasta)
+        return pasta
+
+    def test_edit_guarda_o_antes_so_na_primeira_mudanca_do_pedido(self):
+        arquivo = os.path.join(self.fora_do_git(), "script.groovy")
+        self.escrever(arquivo, "versão 1\n")
+        self.editar(arquivo, "versão 2\n")
+        self.editar(arquivo, "versão 3\n")
+        entrada = self.manifesto()[arquivo]
+        self.assertEqual(entrada["kind"], chaleira.MODIFIED)
+        self.assertEqual(self.copia(entrada), "versão 1\n")
+        self.assertEqual(self.estado()["files"], [arquivo])
+
+    def test_write_de_arquivo_novo_fica_como_criado_sem_copia(self):
+        arquivo = os.path.join(self.fora_do_git(), "novo.groovy")
+        self.editar(arquivo, "novo\n", ferramenta="Write")
+        self.assertEqual(self.manifesto()[arquivo], {"kind": chaleira.CREATED})
+
+    def test_pre_do_edit_nao_poe_o_arquivo_na_lista(self):
+        arquivo = os.path.join(self.fora_do_git(), "a.txt")
+        self.escrever(arquivo, "a\n")
+        chaleira.hook("working", {"session_id": "s1", "hook_event_name": "PreToolUse",
+                                  "tool_name": "Edit", "tool_input": {"file_path": arquivo}})
+        self.assertNotIn("files", self.estado())  # o Edit ainda não rodou (pode até falhar)
+        self.assertIn(arquivo, self.manifesto())
+
+    def test_arquivo_grande_entra_sem_copia(self):
+        arquivo = os.path.join(self.fora_do_git(), "grande.log")
+        self.escrever(arquivo, "x" * 100)
+        with mock.patch.object(chaleira, "MAX_SNAPSHOT", 10):
+            self.editar(arquivo, "y" * 100)
+        self.assertEqual(self.manifesto()[arquivo], {"kind": chaleira.MODIFIED})
+
+    def test_pasta_do_antes_e_so_do_usuario(self):
+        arquivo = os.path.join(self.fora_do_git(), "a.txt")
+        self.escrever(arquivo, "a\n")
+        self.editar(arquivo, "b\n")
+        modo = os.stat(os.path.join(self.dir.name, chaleira.REQUESTS_SUBDIR)).st_mode & 0o777
+        self.assertEqual(modo, 0o700)
+
+    def test_pedido_novo_com_mudanca_vira_o_anterior(self):
+        arquivo = os.path.join(self.fora_do_git(), "a.txt")
+        self.escrever(arquivo, "a\n")
+        chaleira.hook("working", {"session_id": "s1", "prompt": "muda o a"})
+        self.editar(arquivo, "b\n")
+        chaleira.hook("working", {"session_id": "s1", "prompt": "agora outra coisa"})
+        self.assertEqual(self.copia(self.manifesto(chaleira.PREVIOUS)[arquivo], chaleira.PREVIOUS), "a\n")
+        self.assertFalse(os.path.exists(self.pasta_do_pedido()))
+
+    def test_pedido_sem_mudanca_mantem_o_anterior(self):
+        arquivo = os.path.join(self.fora_do_git(), "a.txt")
+        self.escrever(arquivo, "a\n")
+        chaleira.hook("working", {"session_id": "s1", "prompt": "muda o a"})
+        self.editar(arquivo, "b\n")
+        chaleira.hook("working", {"session_id": "s1", "prompt": "gera a descrição do PR"})
+        chaleira.hook("working", {"session_id": "s1", "prompt": "e o título?"})
+        self.assertIn(arquivo, self.manifesto(chaleira.PREVIOUS))
+
+    def test_pedido_que_so_tentou_mudar_nao_vira_o_anterior(self):
+        """O Edit falhou: o PreToolUse guardou o antes, mas o arquivo não entrou em files."""
+        a = os.path.join(self.fora_do_git(), "a.txt")
+        b = os.path.join(os.path.dirname(a), "b.txt")
+        self.escrever(a, "a\n")
+        self.escrever(b, "b\n")
+        chaleira.hook("working", {"session_id": "s1", "prompt": "muda o a"})
+        self.editar(a, "a2\n")
+        chaleira.hook("working", {"session_id": "s1", "prompt": "muda o b"})
+        chaleira.hook("working", {"session_id": "s1", "hook_event_name": "PreToolUse",
+                                  "tool_name": "Edit", "tool_input": {"file_path": b}})
+        chaleira.hook("working", {"session_id": "s1", "prompt": "deixa pra lá"})
+        self.assertEqual(list(self.manifesto(chaleira.PREVIOUS)), [a])
+
+    def test_lembrete_do_sistema_nao_comeca_pedido_novo(self):
+        arquivo = os.path.join(self.fora_do_git(), "a.txt")
+        self.escrever(arquivo, "a\n")
+        self.editar(arquivo, "b\n")
+        chaleira.hook("working", {"session_id": "s1", "prompt": "<system-reminder>x</system-reminder>"})
+        self.assertIn(arquivo, self.manifesto())
+
+    def test_end_apaga_o_antes(self):
+        arquivo = os.path.join(self.fora_do_git(), "a.txt")
+        self.escrever(arquivo, "a\n")
+        self.editar(arquivo, "b\n")
+        chaleira.hook("end", {"session_id": "s1"})
+        self.assertFalse(os.path.exists(os.path.join(self.dir.name, chaleira.REQUESTS_SUBDIR, "s1")))
+
+    def test_sessoes_tem_o_antes_separado(self):
+        arquivo = os.path.join(self.fora_do_git(), "a.txt")
+        self.escrever(arquivo, "a\n")
+        self.editar(arquivo, "b\n", sid="s1")
+        self.editar(arquivo, "c\n", sid="s2")
+        self.assertEqual(self.copia(self.manifesto(sid="s1")[arquivo]), "a\n")
+        with open(os.path.join(self.pasta_do_pedido(sid="s2"), self.manifesto(sid="s2")[arquivo]["before"])) as f:
+            self.assertEqual(f.read(), "b\n")
+
+    # ---- comandos do Bash fora do git ----
+
+    def comando(self, comando, mudanca, cwd=None, uso="toolu_1"):
+        """PreToolUse, a mudança (uma função) e o PostToolUse de um comando."""
+        self.bash(comando, evento="PreToolUse", cwd=cwd, uso=uso)
+        mudanca()
+        self.bash(comando, cwd=cwd, uso=uso)
+
+    def test_comando_que_muda_arquivo_citado_fora_do_git(self):
+        arquivo = os.path.join(self.fora_do_git(), "script.groovy")
+        self.escrever(arquivo, "antigo\n", antigo=True)
+        self.comando(f"sed -i s/antigo/novo/ {arquivo}", lambda: self.escrever(arquivo, "novo\n"))
+        self.assertEqual(self.estado()["files"], [arquivo])
+        entrada = self.manifesto()[arquivo]
+        self.assertEqual(entrada["kind"], chaleira.MODIFIED)
+        self.assertEqual(self.copia(entrada), "antigo\n")
+
+    def test_comando_que_cria_arquivo_citado_fora_do_git(self):
+        arquivo = os.path.join(self.fora_do_git(), "script.groovy.bkp")
+        self.comando(f"cp /tmp/x {arquivo}", lambda: self.escrever(arquivo, "cópia\n"))
+        self.assertEqual(self.estado()["files"], [arquivo])
+        self.assertEqual(self.manifesto()[arquivo], {"kind": chaleira.CREATED})
+
+    def test_comando_que_cria_arquivo_numa_pasta_citada(self):
+        pasta = self.fora_do_git()
+        self.escrever(os.path.join(pasta, "velho.txt"), "velho\n", antigo=True)
+        novo = os.path.join(pasta, "relatorio.txt")
+        self.comando(f"cd {pasta} && ./gera.sh", lambda: self.escrever(novo, "r\n"))
+        self.assertEqual(self.estado()["files"], [novo])
+        self.assertEqual(self.manifesto()[novo], {"kind": chaleira.CREATED})
+
+    def test_comando_que_muda_arquivo_na_pasta_do_comando_entra_sem_copia(self):
+        pasta = self.fora_do_git()
+        arquivo = os.path.join(pasta, "dados.csv")
+        self.escrever(arquivo, "a\n", antigo=True)
+        self.comando("./atualiza.sh", lambda: self.escrever(arquivo, "b\n"), cwd=pasta)
+        self.assertEqual(self.estado()["files"], [arquivo])
+        self.assertEqual(self.manifesto()[arquivo], {"kind": chaleira.MODIFIED})
+
+    def test_comando_que_nao_muda_nada_nao_poe_arquivo_na_lista(self):
+        arquivo = os.path.join(self.fora_do_git(), "script.groovy")
+        self.escrever(arquivo, "x\n", antigo=True)
+        self.comando(f"cat {arquivo}", lambda: None)
+        self.assertNotIn("files", self.estado())
+
+    def test_dev_null_nao_e_vigiado(self):
+        self.assertEqual(chaleira.watched_files({"tool_name": "Bash",
+                                                 "tool_input": {"command": "ls > /dev/null"}}), [])
+
+    def test_lista_das_pastas_some_depois_do_comando(self):
+        pasta = self.fora_do_git()
+        self.comando(f"ls {pasta}", lambda: None)
+        comandos = os.path.join(self.pasta_do_pedido(), chaleira.COMMANDS_SUBDIR)
+        self.assertEqual(os.listdir(comandos), [])
+
+    def test_pastas_dentro_do_git_ficam_com_o_git_status(self):
+        repo = self.repositorio("meu-projeto")
+        self.assertEqual(chaleira.watched_dirs({"tool_name": "Bash", "cwd": repo,
+                                                "tool_input": {"command": f"ls {repo}/src"}}), [])
+
+
+class CopiaTest(unittest.TestCase):
+    """chaleira.cabe_na_copia: o arquivo ganha a cópia do antes?"""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def arquivo(self, tamanho):
+        caminho = os.path.join(self.dir.name, f"arquivo-{tamanho}")
+        with open(caminho, "w") as f:
+            f.write("x" * tamanho)
+        return caminho
+
+    def test_arquivo_pequeno_cabe(self):
+        self.assertTrue(chaleira.cabe_na_copia(self.arquivo(5), 10))
+
+    def test_arquivo_do_tamanho_do_limite_cabe(self):
+        self.assertTrue(chaleira.cabe_na_copia(self.arquivo(10), 10))
+
+    def test_arquivo_vazio_cabe(self):
+        self.assertTrue(chaleira.cabe_na_copia(self.arquivo(0), 10))
+
+    def test_arquivo_maior_que_o_limite_nao_cabe(self):
+        self.assertFalse(chaleira.cabe_na_copia(self.arquivo(11), 10))
+
+    def test_pasta_nao_cabe(self):
+        self.assertFalse(chaleira.cabe_na_copia(self.dir.name, 10))
+
+    def test_arquivo_que_nao_existe_nao_cabe(self):
+        self.assertFalse(chaleira.cabe_na_copia(os.path.join(self.dir.name, "nada"), 10))
+
+    def test_dev_null_nao_cabe(self):
+        self.assertFalse(chaleira.cabe_na_copia("/dev/null", 10))
+
+
+class PastaTest(unittest.TestCase):
+    """chaleira.novos_ou_mudados: o que um comando criou ou mudou numa pasta."""
+
+    def test_arquivo_criado_entra(self):
+        self.assertEqual(chaleira.novos_ou_mudados({}, {"novo.txt": 50.0}, 100.0), ["novo.txt"])
+
+    def test_arquivo_mudado_depois_do_inicio_entra(self):
+        self.assertEqual(chaleira.novos_ou_mudados({"a.txt": 10.0}, {"a.txt": 150.0}, 100.0), ["a.txt"])
+
+    def test_arquivo_mudado_bem_no_inicio_entra(self):
+        self.assertEqual(chaleira.novos_ou_mudados({"a.txt": 10.0}, {"a.txt": 100.0}, 100.0), ["a.txt"])
+
+    def test_arquivo_sem_mudanca_nao_entra(self):
+        self.assertEqual(chaleira.novos_ou_mudados({"a.txt": 10.0}, {"a.txt": 10.0}, 100.0), [])
+
+    def test_arquivo_apagado_nao_entra(self):
+        self.assertEqual(chaleira.novos_ou_mudados({"a.txt": 10.0}, {}, 100.0), [])
+
+    def test_volta_em_ordem_alfabetica(self):
+        depois = {"c.txt": 150.0, "a.txt": 150.0, "b.txt": 10.0}
+        self.assertEqual(chaleira.novos_ou_mudados({"b.txt": 10.0, "c.txt": 10.0}, depois, 100.0),
+                         ["a.txt", "c.txt"])
+
+    def test_pastas_vazias(self):
+        self.assertEqual(chaleira.novos_ou_mudados({}, {}, 100.0), [])
 
 
 class ProcessoTest(unittest.TestCase):

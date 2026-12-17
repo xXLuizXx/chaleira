@@ -33,7 +33,8 @@ EVENTS = {
 }
 # Eventos que só precisam de uma ferramenta (os outros rodam para todas)
 MATCHERS = {
-    "PreToolUse": "Bash",
+    # Antes do Edit/Write, o hook guarda a cópia do arquivo (o "antes" do pedido)
+    "PreToolUse": "Bash|Write|Edit|MultiEdit|NotebookEdit",
     "PostToolUseFailure": "Bash",
 }
 

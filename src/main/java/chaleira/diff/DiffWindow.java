@@ -25,6 +25,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Function;
 import java.util.prefs.Preferences;
 
 /**
@@ -85,12 +86,34 @@ public final class DiffWindow {
     record Group(String label, int count, boolean expanded) {
     }
 
+    /**
+     * Linha de uma pasta com arquivos que o pedido mudou ("▾ src/main (3)"). Começa aberta; clicar
+     * recolhe. Os arquivos dela vêm logo abaixo.
+     */
+    record Folder(String label, int count, boolean expanded) {
+    }
+
+    /**
+     * Um arquivo dentro do grupo de um repositório. É outro item que o arquivo do pedido (String)
+     * porque o diff dele é outro: contra o último commit, com tudo o que está pendente, e não só o
+     * que o pedido mudou.
+     */
+    record InRepo(String path) {
+    }
+
     static final String MD_GROUP = ".md";
 
-    /** O resultado de uma carga: o git de cada arquivo e os pendentes de cada repositório. */
-    private record Loaded(Map<String, Entry> entries, Map<String, List<String>> others) {
+    /** O resultado de uma carga: o git de cada arquivo do pedido e os pendentes de cada repositório. */
+    private record Loaded(Map<String, Entry> entries, Map<String, Entry> repoEntries,
+                          Map<String, List<String>> others) {
     }
+    /** O diff de cada arquivo do pedido: contra o antes do pedido, quando o hook guardou ({@link RequestSnapshot}). */
     private final Map<String, Entry> entries = new HashMap<>();
+    /** O diff de cada arquivo dos grupos dos repositórios: contra o último commit. */
+    private final Map<String, Entry> repoEntries = new HashMap<>();
+    /** As pastas recolhidas na lista (pelo rótulo). Começam abertas a cada sessão aberta. */
+    private final Set<String> collapsed = new HashSet<>();
+    private String sessionId;
     private final DiffView diffView = new DiffView(PREFS.getInt(FONT_KEY, DiffView.DEFAULT_FONT));
     private final JLabel message = new JLabel();
     private final JPanel body = new JPanel(new CardLayout());
@@ -108,8 +131,11 @@ public final class DiffWindow {
     private String root;
     /** Os arquivos que a sessão mudou no último pedido (o mais recente primeiro); a lista mostra só os com mudança. */
     private List<String> allFiles = List.of();
-    /** O arquivo a escolher quando a carga terminar (o pedido ao abrir, ou o escolhido antes do Atualizar). */
-    private String wanted;
+    /**
+     * O item a escolher quando a carga terminar (o arquivo pedido ao abrir, ou o escolhido antes do
+     * Atualizar): o caminho (String) de um arquivo do pedido ou um {@link InRepo}.
+     */
+    private Object wanted;
     private boolean loading;
     /** Repositórios onde a sessão mudou arquivos: os do último pedido primeiro ({@link #orderRepos}). */
     private List<String> repos = List.of();
@@ -119,8 +145,8 @@ public final class DiffWindow {
     private Map<String, List<String>> others = Map.of();
     /** Os grupos abertos (pelo rótulo). Começam fechados a cada sessão aberta. */
     private final Set<String> expanded = new HashSet<>();
-    /** O arquivo mostrado agora, para voltar a ele depois de abrir ou fechar o grupo. */
-    private String currentFile;
+    /** O item mostrado agora (String ou {@link InRepo}), para voltar a ele depois de abrir ou fechar um grupo. */
+    private Object currentFile;
     /** Remontando a lista: a seleção muda sozinha e não deve abrir/fechar o grupo. */
     private boolean rebuilding;
     /** Conta as cargas: a resposta de um git antigo não sobrescreve a de um Atualizar mais novo. */
@@ -184,6 +210,9 @@ public final class DiffWindow {
             if (e.getValueIsAdjusting() || rebuilding) return;
             if (fileList.getSelectedValue() instanceof Group g) {
                 if (!expanded.remove(g.label())) expanded.add(g.label());   // clicar no grupo abre ou fecha
+                rebuildList(currentFile);
+            } else if (fileList.getSelectedValue() instanceof Folder f) {
+                if (!collapsed.remove(f.label())) collapsed.add(f.label());   // as pastas começam abertas
                 rebuildList(currentFile);
             } else {
                 showSelected();
@@ -424,7 +453,8 @@ public final class DiffWindow {
     private void show(SessionInfo s, String file, boolean previous, Rectangle pet) {
         closeSearch();   // cada abertura começa sem busca
         this.previous = previous;
-        sideTitle.setText(previous ? "MUDADOS NO PEDIDO ANTERIOR" : "MUDADOS NO ÚLTIMO PEDIDO");
+        sessionId = s.sessionId();
+        sideTitle.setText(previous ? "MODIFICADOS NO PEDIDO ANTERIOR" : "MODIFICADOS DURANTE O PEDIDO");
         root = s.rootPath() != null ? s.rootPath() : s.cwd();
         String about = s.firstPrompt() != null ? s.firstPrompt() : (s.project() != null ? s.project() : "sessão");
         subject.setText(shorten(about, 34));
@@ -439,6 +469,7 @@ public final class DiffWindow {
         repos = orderRepos(cited, allFiles);
         wanted = file;
         expanded.clear();
+        collapsed.clear();
         load();
 
         // Ocupa boa parte da tela do mascote, sem passar dela
@@ -459,13 +490,16 @@ public final class DiffWindow {
      */
     private void load() {
         int id = ++loadId;
-        if (selectedFile() != null) wanted = selectedFile();   // Atualizar mantém o arquivo escolhido
+        if (selectedItem() != null) wanted = selectedItem();   // Atualizar mantém o arquivo escolhido
         List<String> paths = allFiles;
         List<String> repoList = repos;
+        String sid = sessionId;
+        boolean prev = previous;
         loading = true;
         shown = List.of();
         others = Map.of();
         entries.clear();
+        repoEntries.clear();
         rebuilding = true;
         files.clear();
         rebuilding = false;
@@ -473,21 +507,24 @@ public final class DiffWindow {
         new SwingWorker<Loaded, Void>() {
             @Override
             protected Loaded doInBackground() {
+                // O antes do pedido, guardado pelo hook: o diff do topo mostra só o que o pedido mudou
+                RequestSnapshot snapshot = RequestSnapshot.load(RequestSnapshot.STATE_DIR, sid, prev);
                 Map<String, Entry> result = new LinkedHashMap<>();
-                for (String path : paths) result.put(path, entry(path));
-                // Tudo o que está pendente em cada repositório, inclusive os arquivos da sessão
-                // (o git de cada arquivo roda uma vez só)
+                for (String path : paths) result.put(path, entry(path, snapshot.get(path)));
+                // Tudo o que está pendente em cada repositório, contra o último commit (inclusive
+                // os arquivos do pedido, que lá mostram também o que estava mudado antes dele)
+                Map<String, Entry> inRepos = new LinkedHashMap<>();
                 Map<String, List<String>> byRepo = new LinkedHashMap<>();
                 for (String repo : repoList) {
                     List<String> list = new ArrayList<>();
                     for (String f : GitDiff.changedFiles(Path.of(repo))) {
-                        Entry e = result.computeIfAbsent(f, DiffWindow::entry);
+                        Entry e = inRepos.computeIfAbsent(f, p -> entry(p, null));
                         if (e.result().kind() == GitDiff.Kind.NO_CHANGES) continue;
                         list.add(f);
                     }
                     if (!list.isEmpty()) byRepo.put(repo, List.copyOf(list));
                 }
-                return new Loaded(result, byRepo);
+                return new Loaded(result, inRepos, byRepo);
             }
 
             @Override
@@ -496,6 +533,7 @@ public final class DiffWindow {
                 try {
                     Loaded loaded = get();
                     entries.putAll(loaded.entries());
+                    repoEntries.putAll(loaded.repoEntries());
                     others = loaded.others();
                 } catch (Exception e) {
                     message.setText("Erro ao calcular o diff: " + e.getMessage());
@@ -515,11 +553,14 @@ public final class DiffWindow {
         }.execute();
     }
 
-    /** O git de um arquivo, já quebrado em linhas e colorido. Roda fora da thread do Swing. */
-    private static Entry entry(String path) {
-        GitDiff.Result r = GitDiff.of(Path.of(path));
+    /**
+     * O git de um arquivo, já quebrado em linhas e colorido: contra o antes do pedido, se houver
+     * ({@code before}), senão contra o último commit. Roda fora da thread do Swing.
+     */
+    private static Entry entry(String path, RequestSnapshot.Entry before) {
+        GitDiff.Result r = GitDiff.of(Path.of(path), before);
         boolean hasDiff = r.kind() == GitDiff.Kind.CHANGED || r.kind() == GitDiff.Kind.NEW_FILE
-                || r.kind() == GitDiff.Kind.NOT_IN_REPO;
+                || r.kind() == GitDiff.Kind.CREATED || r.kind() == GitDiff.Kind.NOT_IN_REPO;
         DiffLines.Parsed parsed = hasDiff ? DiffLines.parse(r.text()) : null;
         String style = Syntax.styleFor(Path.of(path));
         List<List<Syntax.Span>> colors = parsed != null ? Syntax.highlight(parsed.rows(), style) : List.of();
@@ -550,23 +591,44 @@ public final class DiffWindow {
         return name != null ? name.toString() : repo;
     }
 
-    /** O arquivo escolhido na lista, ou null (nada escolhido, ou a linha de um grupo). */
+    /** O arquivo escolhido na lista (String do pedido ou {@link InRepo}), ou null (nada, ou a linha de um grupo). */
+    private Object selectedItem() {
+        Object value = fileList.getSelectedValue();
+        return isFile(value) ? value : null;
+    }
+
+    /** O caminho do arquivo escolhido na lista, ou null. */
     private String selectedFile() {
-        return fileList.getSelectedValue() instanceof String path ? path : null;
+        return pathOf(selectedItem());
+    }
+
+    static boolean isFile(Object item) {
+        return item instanceof String || item instanceof InRepo;
+    }
+
+    static String pathOf(Object item) {
+        if (item instanceof InRepo r) return r.path();
+        return item instanceof String s ? s : null;
+    }
+
+    /** O diff de um item da lista: o do pedido ou o do grupo do repositório. */
+    private Entry entryOf(Object item) {
+        if (item instanceof InRepo r) return repoEntries.get(r.path());
+        return item instanceof String s ? entries.get(s) : null;
     }
 
     /**
      * Remonta a lista com os arquivos com mudança e os grupos (abertos ou fechados) e escolhe
      * {@code select}; se ele não estiver visível (ex.: um .md com o grupo fechado), o primeiro arquivo.
      */
-    private void rebuildList(String select) {
+    private void rebuildList(Object select) {
         rebuilding = true;
         files.clear();
-        List<Object> items = listItems(shown, others, expanded);
+        List<Object> items = listItems(shown, this::where, others, expanded, collapsed);
         items.forEach(files::addElement);
         int index = select != null ? items.indexOf(select) : -1;
         if (index < 0) {
-            for (int i = 0; i < items.size() && index < 0; i++) if (items.get(i) instanceof String) index = i;
+            for (int i = 0; i < items.size() && index < 0; i++) if (isFile(items.get(i))) index = i;
         }
         if (index >= 0) fileList.setSelectedIndex(index);
         rebuilding = false;
@@ -590,22 +652,60 @@ public final class DiffWindow {
      * grupo deles. Os grupos em {@code expanded} (pelo rótulo) vêm seguidos dos seus arquivos.
      */
     static List<Object> listItems(List<String> files, Map<String, List<String>> others, Set<String> expanded) {
+        return listItems(files, null, others, expanded, Set.of());
+    }
+
+    /**
+     * Como acima, mas com os arquivos do pedido agrupados por pasta: uma linha {@link Folder} para
+     * cada pasta, na ordem em que a primeira vez aparece em {@code files}, seguida dos arquivos dela
+     * (se não estiver em {@code collapsed}). Sem {@code folderOf} (null), os arquivos vêm soltos.
+     * Os arquivos dos grupos dos repositórios vêm como {@link InRepo}.
+     */
+    static List<Object> listItems(List<String> files, Function<String, String> folderOf,
+                                  Map<String, List<String>> others, Set<String> expanded, Set<String> collapsed) {
         List<Object> items = new ArrayList<>();
         List<String> md = new ArrayList<>();
+        Map<String, List<String>> byFolder = new LinkedHashMap<>();
         for (String f : files) {
             if (grouped(f)) md.add(f);
-            else items.add(f);
+            else if (folderOf == null) items.add(f);
+            else byFolder.computeIfAbsent(folderOf.apply(f), k -> new ArrayList<>()).add(f);
         }
-        others.forEach((repo, list) -> addGroup(items, repoGroup(repo), list, expanded));
+        byFolder.forEach((folder, list) -> {
+            boolean open = !collapsed.contains(folder);
+            items.add(new Folder(folder, list.size(), open));
+            if (open) items.addAll(list);
+        });
+        others.forEach((repo, list) -> addGroup(items, repoGroup(repo),
+                list.stream().map(InRepo::new).toList(), expanded));
         addGroup(items, MD_GROUP, md, expanded);
         return items;
     }
 
-    private static void addGroup(List<Object> items, String label, List<String> group, Set<String> expanded) {
+    private static void addGroup(List<Object> items, String label, List<?> group, Set<String> expanded) {
         if (group.isEmpty()) return;
         boolean open = expanded.contains(label);
         items.add(new Group(label, group.size(), open));
         if (open) items.addAll(group);
+    }
+
+    /**
+     * Encurta um caminho pela esquerda, para caber na lista sem perder o fim, que é a parte que
+     * diferencia as pastas: "/home/x/trabalho/scripts-locais/relatorios" com 28 vira
+     * "…/scripts-locais/relatorios". Os testes em {@code DiffWindowTest} conferem cada regra:
+     * <ul>
+     *   <li>se {@code text} couber em {@code max} caracteres, volta como está;</li>
+     *   <li>se não couber, volta "…" seguido do fim de {@code text}, com {@code max} caracteres no total;</li>
+     *   <li>se der, o corte começa logo depois de uma "/", para não deixar um nome de pasta pela
+     *       metade: procure a primeira "/" no trecho que sobraria e comece nela ("…/scripts-locais/...");</li>
+     *   <li>se o trecho que sobraria não tiver nenhuma "/", corta no meio do nome mesmo.</li>
+     * </ul>
+     */
+    static String shortenLeft(String text, int max) {
+        if (text.length() <= max) return text;
+        String tail = text.substring(text.length() - (max - 1));
+        int slash = tail.indexOf('/');
+        return "…" + (slash >= 0 ? tail.substring(slash) : tail);
     }
 
     /**
@@ -630,8 +730,9 @@ public final class DiffWindow {
     }
 
     private void showSelected() {
-        String file = selectedFile();
-        if (file != null) currentFile = file;
+        Object item = selectedItem();
+        String file = pathOf(item);
+        if (item != null) currentFile = item;
         if (file == null && !loading && (!shown.isEmpty() || !others.isEmpty())) {
             // Só grupos fechados na lista (ou a linha de um deles escolhida): convida a abrir
             if (allFiles.isEmpty()) {
@@ -656,13 +757,14 @@ public final class DiffWindow {
                         : "O último pedido não mudou arquivos, e não há nada pendente nos repositórios que a sessão mexeu.");
             } else {
                 setHeader("Nada pendente", " ", null, null, "");
-                showMessage("Tudo o que o " + requestName() + " mudou já foi commitado: não há mudanças para mostrar.");
+                showMessage("Os arquivos que o " + requestName() + " mexeu estão iguais a antes dele"
+                        + " (ou, sem a cópia de antes, já foram commitados): não há mudanças para mostrar.");
             }
             return;
         }
         String name = Path.of(file).getFileName().toString();
         String where = where(file);
-        Entry entry = entries.get(file);
+        Entry entry = entryOf(item);
         if (entry == null) {
             setHeader(name, where, null, null, "");
             showMessage("Rodando git diff…");
@@ -671,11 +773,13 @@ public final class DiffWindow {
         GitDiff.Result r = entry.result();
         DiffLines.Parsed p = entry.parsed();
         switch (r.kind()) {
-            case CHANGED, NEW_FILE, NOT_IN_REPO -> {
+            case CHANGED, NEW_FILE, CREATED, NOT_IN_REPO -> {
                 boolean outside = r.kind() == GitDiff.Kind.NOT_IN_REPO;
-                boolean isNew = r.kind() == GitDiff.Kind.NEW_FILE;
+                boolean created = r.kind() == GitDiff.Kind.CREATED;
+                boolean isNew = r.kind() == GitDiff.Kind.NEW_FILE || created;
                 boolean deleted = !isNew && p.added() == 0 && p.removed() > 0 && !java.nio.file.Files.exists(Path.of(file));
-                String label = outside ? "FORA DO GIT" : isNew ? "NOVO" : deleted ? "APAGADO" : "MODIFICADO";
+                String label = outside ? "FORA DO GIT" : created ? "CRIADO" : isNew ? "NOVO"
+                        : deleted ? "APAGADO" : "MODIFICADO";
                 Color color = outside ? new Color(0x5A, 0x4A, 0x2A) : isNew ? new Color(0x2E, 0x6B, 0x45)
                         : deleted ? new Color(0x7A, 0x33, 0x2E) : new Color(0x2F, 0x50, 0x70);
                 String cut = r.cut() ? "   · diff grande, cortado" : "";
@@ -867,6 +971,12 @@ public final class DiffWindow {
         @Override
         public Component getListCellRendererComponent(JList<?> list, Object value, int index,
                                                       boolean selected, boolean focused) {
+            if (value instanceof Folder f) {
+                String label = f.label().equals("raiz do projeto") ? f.label() : shortenLeft(f.label(), 30);
+                group.setText((f.expanded() ? "▾  " : "▸  ") + label + "  (" + f.count() + ")");
+                group.setToolTipText(f.expanded() ? "Recolher esta pasta: " + f.label() : f.label());
+                return group;
+            }
             if (value instanceof Group g) {
                 group.setText((g.expanded() ? "▾  " : "▸  ") + g.label() + "  (" + g.count() + ")");
                 if (g.label().equals(MD_GROUP)) {
@@ -878,7 +988,7 @@ public final class DiffWindow {
                 }
                 return group;
             }
-            return file.render((String) value, selected);
+            return file.render(value, selected);
         }
     }
 
@@ -902,12 +1012,21 @@ public final class DiffWindow {
             add(count, BorderLayout.EAST);
         }
 
-        Component render(String path, boolean selected) {
+        Component render(Object item, boolean selected) {
+            String path = pathOf(item);
             name.setText(String.valueOf(Path.of(path).getFileName()));
-            String folder = where(path);
-            dir.setText(folder.equals("raiz do projeto") ? " " : folder);
+            Entry e = entryOf(item);
+            boolean inFolder = item instanceof String && !grouped(path);
+            if (inFolder) {
+                // A pasta já está na linha do grupo: embaixo do nome, o que o pedido fez com ele
+                GitDiff.Kind kind = e != null ? e.result().kind() : null;
+                dir.setText(kind == GitDiff.Kind.CREATED || kind == GitDiff.Kind.NEW_FILE ? "criado"
+                        : kind == GitDiff.Kind.CHANGED ? "modificado" : " ");
+            } else {
+                String folder = where(path);
+                dir.setText(folder.equals("raiz do projeto") ? " " : folder);
+            }
             name.setForeground(selected ? Color.WHITE : TEXT);
-            Entry e = entries.get(path);
             if (e == null) {
                 count.setText("");
             } else if (e.result().kind() == GitDiff.Kind.NOT_IN_REPO) {
@@ -920,7 +1039,7 @@ public final class DiffWindow {
             setBackground(selected ? SIDE_SELECTED : SIDE);
             setBorder(new CompoundBorder(
                     new MatteBorder(0, 3, 0, 0, selected ? ACCENT : SIDE),
-                    new EmptyBorder(7, 11, 7, 12)));
+                    new EmptyBorder(7, inFolder ? 23 : 11, 7, 12)));   // dentro da pasta: recuado
             setToolTipText(path);
             return this;
         }
