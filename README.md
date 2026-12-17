@@ -35,10 +35,10 @@ With several sessions open, it shows the most urgent one: **waiting > working > 
 
 ## See what the session changed
 
-Click **± Diff** in the panel. A window opens next to the kettle with the files the session changed **in your last prompt** and the diff of each one since the last commit:
+Click **± Diff** in the panel. A window opens next to the kettle with the files the session changed **in your last prompt**, grouped by folder, and the diff of what that prompt changed in each one:
 
 - the whole file with syntax colors and line numbers; unchanged methods and blocks start collapsed, like in an IDE;
-- it catches files changed by edits and by commands the session ran (`sed -i`, `git apply`...);
+- it catches files changed by edits and by commands the session ran (`sed -i`, `cp`, `git apply`...), inside or outside a git repository;
 - **Ctrl+F** searches the file, and **± Diff anterior** (previous diff) shows the prompt before;
 - below, each repository the session touched gets a group with everything pending there.
 

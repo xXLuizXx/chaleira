@@ -35,10 +35,10 @@ Com várias sessões abertas, ela mostra a mais urgente: **esperando > trabalhan
 
 ## Ver o que a sessão mudou
 
-Clique em **± Diff** no painel. Junto da chaleira, abre a lista dos arquivos que a sessão mudou **no seu último pedido** e o diff de cada um desde o último commit:
+Clique em **± Diff** no painel. Junto da chaleira, abre a lista dos arquivos que a sessão mudou **no seu último pedido**, agrupados por pasta, e o diff do que esse pedido mudou em cada um:
 
 - o arquivo inteiro, com cores por linguagem e numeração das linhas; os métodos e blocos sem mudança abrem recolhidos, como num IDE;
-- entram os arquivos que ela mudou editando e também por comandos (`sed -i`, `git apply`...);
+- entram os arquivos que ela mudou editando e também por comandos (`sed -i`, `cp`, `git apply`...), dentro ou fora de um repositório git;
 - **Ctrl+F** busca no arquivo, e **± Diff anterior** mostra o pedido de antes;
 - embaixo, cada repositório onde a sessão mexeu ganha um grupo com tudo o que está pendente ali.
 

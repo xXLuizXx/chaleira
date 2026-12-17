@@ -192,4 +192,97 @@ class GitDiffTest {
         // "meu-projeto-2" não está dentro de "meu-projeto"
         assertEquals("b.txt", GitDiff.displayName("/home/x/meu-projeto-2/b.txt", "/home/x/meu-projeto"));
     }
+
+    // ---- contra o antes do pedido (RequestSnapshot) ----
+
+    @Test
+    void comACopiaMostraSoOQueOPedidoMudou(@TempDir Path tmp) throws Exception {
+        Path repo = repo(tmp);
+        Files.writeString(repo.resolve("a.txt"), "um mudado antes\ndois\n");   // pedido 1, ainda sem commit
+        Path antes = Files.writeString(tmp.resolve("0001"), "um mudado antes\ndois\n");
+        Files.writeString(repo.resolve("a.txt"), "um mudado antes\ndois mudado agora\n");   // pedido 2
+
+        GitDiff.Result r = GitDiff.of(repo.resolve("a.txt"), new RequestSnapshot.Entry(false, antes));
+
+        assertEquals(CHANGED, r.kind());
+        assertTrue(r.text().contains("+dois mudado agora\n"), r.text());
+        assertTrue(r.text().contains(" um mudado antes\n"), r.text());   // do pedido 1: só contexto
+        assertFalse(r.text().contains("-um\n"), r.text());
+    }
+
+    @Test
+    void foraDoGitComACopiaTambemMostraODiff(@TempDir Path tmp) throws Exception {
+        Path pasta = Files.createDirectory(tmp.resolve("scripts-locais"));
+        Path script = Files.writeString(pasta.resolve("script.groovy"), "def x = 2\n");
+        Path antes = Files.writeString(tmp.resolve("0001"), "def x = 1\n");
+
+        GitDiff.Result r = GitDiff.of(script, new RequestSnapshot.Entry(false, antes));
+
+        assertEquals(CHANGED, r.kind());
+        DiffLines.Parsed p = DiffLines.parse(r.text());
+        assertEquals(1, p.added());
+        assertEquals(1, p.removed());
+    }
+
+    @Test
+    void commitadoDepoisDoPedidoContinuaMostrandoAMudanca(@TempDir Path tmp) throws Exception {
+        Path repo = repo(tmp);
+        Path antes = Files.writeString(tmp.resolve("0001"), "um\ndois\n");
+        Files.writeString(repo.resolve("a.txt"), "um\ndois\ntrês\n");
+        git(repo, "commit", "-q", "-am", "o pedido");
+
+        assertEquals(CHANGED, GitDiff.of(repo.resolve("a.txt"), new RequestSnapshot.Entry(false, antes)).kind());
+    }
+
+    @Test
+    void igualAoAntesNaoTemMudancas(@TempDir Path tmp) throws Exception {
+        Path pasta = Files.createDirectory(tmp.resolve("p"));
+        Path arquivo = Files.writeString(pasta.resolve("a.txt"), "igual\n");
+        Path antes = Files.writeString(tmp.resolve("0001"), "igual\n");
+
+        assertEquals(NO_CHANGES, GitDiff.of(arquivo, new RequestSnapshot.Entry(false, antes)).kind());
+    }
+
+    @Test
+    void apagadoPeloPedidoMostraTudoRemovido(@TempDir Path tmp) throws Exception {
+        Path pasta = Files.createDirectory(tmp.resolve("p"));
+        Path antes = Files.writeString(tmp.resolve("0001"), "um\ndois\n");
+
+        GitDiff.Result r = GitDiff.of(pasta.resolve("a.txt"), new RequestSnapshot.Entry(false, antes));
+
+        assertEquals(CHANGED, r.kind());
+        DiffLines.Parsed p = DiffLines.parse(r.text());
+        assertEquals(0, p.added());
+        assertEquals(2, p.removed());
+    }
+
+    @Test
+    void criadoPeloPedidoApareceInteiro(@TempDir Path tmp) throws Exception {
+        Path pasta = Files.createDirectory(tmp.resolve("scripts-locais"));
+        Path novo = Files.writeString(pasta.resolve("script.groovy.bkp"), "a\nb\n");
+
+        GitDiff.Result r = GitDiff.of(novo, new RequestSnapshot.Entry(true, null));
+
+        assertEquals(CREATED, r.kind());
+        assertEquals(2, DiffLines.parse(r.text()).added());
+    }
+
+    @Test
+    void criadoEApagadoNoPedido(@TempDir Path tmp) {
+        assertEquals(MISSING, GitDiff.of(tmp.resolve("sumiu.txt"), new RequestSnapshot.Entry(true, null)).kind());
+    }
+
+    @Test
+    void semACopiaVoltaAoUltimoCommit(@TempDir Path tmp) throws Exception {
+        Path repo = repo(tmp);
+        Files.writeString(repo.resolve("a.txt"), "um\ndois mudado\n");
+
+        GitDiff.Result semCopia = GitDiff.of(repo.resolve("a.txt"), new RequestSnapshot.Entry(false, null));
+        GitDiff.Result copiaSumiu = GitDiff.of(repo.resolve("a.txt"),
+                new RequestSnapshot.Entry(false, tmp.resolve("nao-existe")));
+
+        assertTrue(semCopia.text().contains("-dois\n"), semCopia.text());
+        assertEquals(GitDiff.of(repo.resolve("a.txt")), semCopia);
+        assertEquals(GitDiff.of(repo.resolve("a.txt")), copiaSumiu);
+    }
 }

@@ -20,8 +20,11 @@ import java.util.concurrent.TimeUnit;
  */
 public final class GitDiff {
 
-    /** O que deu para mostrar. NOT_IN_REPO também traz o arquivo inteiro como diff. */
-    public enum Kind { CHANGED, NEW_FILE, NO_CHANGES, NOT_IN_REPO, MISSING, ERROR }
+    /**
+     * O que deu para mostrar. NOT_IN_REPO também traz o arquivo inteiro como diff. CREATED é um
+     * arquivo que o pedido criou ({@link RequestSnapshot}), dentro ou fora do git.
+     */
+    public enum Kind { CHANGED, NEW_FILE, CREATED, NO_CHANGES, NOT_IN_REPO, MISSING, ERROR }
 
     /**
      * @param kind    o caso
@@ -37,6 +40,44 @@ public final class GitDiff {
     private static final long TIMEOUT_SECONDS = 5;
 
     private GitDiff() {
+    }
+
+    /**
+     * O diff do que o pedido mudou no arquivo: contra a cópia de antes do pedido, quando o hook
+     * guardou uma; o arquivo inteiro, quando o pedido o criou; senão, contra o último commit
+     * ({@link #of(Path)}). Assim um arquivo mexido em dois pedidos mostra só a mudança do último, e
+     * um arquivo já commitado continua mostrando o que o pedido fez nele.
+     */
+    public static Result of(Path file, RequestSnapshot.Entry before) {
+        if (before == null) return of(file);
+        Path dir = file.getParent();
+        Path cwd = dir != null && Files.isDirectory(dir) ? dir : Path.of(System.getProperty("java.io.tmpdir"));
+        try {
+            if (before.created()) {
+                if (!Files.isRegularFile(file)) {
+                    return new Result(Kind.MISSING, "O pedido criou este arquivo e depois ele foi apagado.", false);
+                }
+                Run whole = wholeFile(cwd, file);
+                if (whole.exit > 1) return error(whole);
+                return new Result(Kind.CREATED, whole.out, whole.cut);
+            }
+            if (before.before() == null || !Files.isRegularFile(before.before())) return of(file);
+            // Apagado depois: a comparação com /dev/null mostra todas as linhas como removidas
+            String now = Files.isRegularFile(file) ? file.toString() : "/dev/null";
+            Run diff = git(cwd, "diff", "--no-color", "--no-ext-diff", "--no-index", FULL_CONTEXT,
+                    "--", before.before().toString(), now);
+            if (diff.exit == 0) {
+                return new Result(Kind.NO_CHANGES,
+                        "Sem mudanças neste pedido: o arquivo está igual a antes dele.", false);
+            }
+            if (diff.exit > 1) return error(diff);
+            return new Result(Kind.CHANGED, diff.out, diff.cut);
+        } catch (IOException e) {
+            return new Result(Kind.ERROR, "Não consegui rodar o git: " + e.getMessage(), false);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return new Result(Kind.ERROR, "Interrompido.", false);
+        }
     }
 
     public static Result of(Path file) {
